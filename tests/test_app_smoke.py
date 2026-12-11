@@ -62,8 +62,8 @@ def test_tree_view_shows_water_ground_and_plants(tmp_path):
     image = render(tmp_path, "tree.png", "--view", "tree")
     width, height = image.getXSize(), image.getYSize()
     pixels = [image.getXel(x, y) for x in range(0, width, 8) for y in range(0, height, 8)]
-    water = sum(blue > green > red and blue > 0.5 and red < 0.45 for red, green, blue in pixels)  # darker than sky
-    leafy = sum(green > red and green > blue + 0.1 for red, green, blue in pixels)
+    water = sum(blue > green > red and blue > 0.25 and blue - red > 0.15 and red < 0.45 for red, green, blue in pixels)  # bluish, darker than sky; the software drawing is dimmer than a GPU's
+    leafy = sum(green > red and green > blue * 1.5 and green > 0.05 for red, green, blue in pixels)  # by hue, not brightness
     bark = sum(red > green > blue and red < 0.45 for red, green, blue in pixels)
     assert water > 200 and leafy > 3000 and bark > 50
     assert len(set(pixels)) > 100  # many shades: a real scene, not a flat fill
@@ -178,7 +178,10 @@ def test_camp_shows_in_the_tree_view_with_the_status_line(tmp_path):
         "site, look = app.camp, app.cameras['tree'].state\n"
         "look.bearing_deg = np.degrees(np.arctan2(site.fire_x_m - app.patch.tree_x_m, site.fire_y_m - app.patch.tree_y_m)) % 360\n"
         "look.pitch_deg = -8.0\n"
+        "app.save_screenshot(sys.argv[1])\n"  # the first picture settles textures; the next two are compared
         "app.save_screenshot(sys.argv[1])\n"
+        "app.voxels.find('**/camp/tents').hide(); app.save_screenshot(sys.argv[2])\n"
+        "app.voxels.find('**/camp/tents').show()\n"
         "print('status:', app.status.getText())\n"
         "from spirit_guide.render.offscreen import activation_policy\n"
         "print('activation policy', activation_policy())\n"
@@ -187,7 +190,8 @@ def test_camp_shows_in_the_tree_view_with_the_status_line(tmp_path):
         "print('day after still pictures', app.simulation.day)\n"
     )
     target = tmp_path / "camp.png"
-    result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=90)
+    without_tents = tmp_path / "no-tents.png"
+    result = subprocess.run([sys.executable, "-c", script, str(target), str(without_tents)], capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stderr
     assert "status: Year 1, day 121 (dry season)  [1x]" in result.stdout and "Band of 50: camped by the tree, fed 100%" in result.stdout
     if sys.platform == "darwin":
@@ -196,10 +200,14 @@ def test_camp_shows_in_the_tree_view_with_the_status_line(tmp_path):
     assert "day after still pictures 1" in result.stdout  # only the one day asked for: drawing pictures passed no time
     image = PNMImage()
     assert image.read(Filename.fromOsSpecific(str(target)))
-    pixels = [image.getXel(x, y) for x in range(0, image.getXSize(), 2) for y in range(0, image.getYSize(), 2)]
-    flame = sum(red > 0.95 and 0.4 < green < 0.8 and blue < 0.25 for red, green, blue in pixels)
-    hide = sum(abs(red - 0.77) < 0.12 and abs(green - 0.67) < 0.12 and abs(blue - 0.50) < 0.12 for red, green, blue in pixels)
-    assert flame > 20 and hide > 300
+    bare = PNMImage()
+    assert bare.read(Filename.fromOsSpecific(str(without_tents)))
+    spots = [(x, y) for x in range(0, image.getXSize(), 2) for y in range(0, image.getYSize(), 2)]
+    flame = sum(image.getRed(x, y) > 0.95 and 0.4 < image.getGreen(x, y) < 0.8 and image.getBlue(x, y) < 0.25 for x, y in spots)
+    # Tents are found by hiding them and seeing what changes, not by a colour: GPU and software drawing light the hide differently.
+    tents = sum(abs(image.getRed(x, y) - bare.getRed(x, y)) > 0.1 or abs(image.getGreen(x, y) - bare.getGreen(x, y)) > 0.1
+                for x, y in spots)
+    assert flame > 20 and tents > 300
 
 
 def test_tree_view_uses_the_plain_island_picture_and_the_map_the_lined_one(tmp_path):
