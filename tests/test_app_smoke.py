@@ -1,0 +1,326 @@
+import subprocess
+import sys
+
+import pytest
+from panda3d.core import Filename, PNMImage
+
+pytestmark = pytest.mark.window  # every test here starts the real game offscreen
+
+
+def render(tmp_path, name, *flags):
+    """Run the real game without a window and return the picture it drew."""
+    target = tmp_path / name
+    result = subprocess.run(
+        [sys.executable, "-m", "spirit_guide", "--screenshot", str(target), *flags],
+        capture_output=True, text=True, timeout=90,
+    )
+    assert result.returncode == 0, result.stderr
+    image = PNMImage()
+    assert image.read(Filename.fromOsSpecific(str(target)))
+    return image
+
+
+def centre_colours(image, half=60, step=10):
+    """Colours sampled from the middle of the picture, where the island is."""
+    mid_x, mid_y = image.getXSize() // 2, image.getYSize() // 2
+    return [
+        tuple(round(channel, 2) for channel in image.getXel(x, y))
+        for x in range(mid_x - half, mid_x + half, step)
+        for y in range(mid_y - half, mid_y + half, step)
+    ]
+
+
+def blue_line_pixels(image):
+    """Count pixels in the bright blue used for river lines."""
+    count = 0
+    for y in range(0, image.getYSize(), 2):
+        for x in range(0, image.getXSize(), 2):
+            red, green, blue = image.getXel(x, y)
+            count += blue > 0.9 and green > 0.55 and red < 0.6
+    return count
+
+
+def test_rivers_button_draws_river_lines(tmp_path):
+    """Catches: the rivers highlight staying hidden, or lines drawn where they cannot be seen."""
+    without = blue_line_pixels(render(tmp_path, "plain.png"))
+    with_rivers = blue_line_pixels(render(tmp_path, "rivers.png", "--rivers"))
+    assert without < 20
+    assert with_rivers > 500
+
+
+def test_game_draws_the_island_and_the_overlay_recolours_it(tmp_path):
+    """Catches: start-up crashes, a blank picture, or the overlay leaving the island's colours unchanged."""
+    natural = centre_colours(render(tmp_path, "natural.png"))
+    overlay = centre_colours(render(tmp_path, "overlay.png", "--overlay"))
+    assert len(set(natural)) > 10  # a blank frame is one colour
+    changed = sum(a != b for a, b in zip(natural, overlay))
+    assert changed > len(natural) // 2
+
+
+def test_tree_view_shows_water_ground_and_plants(tmp_path):
+    """Catches: the spirit-tree view coming up empty, underground, or without its stream or its plants."""
+    image = render(tmp_path, "tree.png", "--view", "tree")
+    width, height = image.getXSize(), image.getYSize()
+    pixels = [image.getXel(x, y) for x in range(0, width, 8) for y in range(0, height, 8)]
+    water = sum(blue > green > red and blue > 0.5 and red < 0.45 for red, green, blue in pixels)  # darker than sky
+    leafy = sum(green > red and green > blue + 0.1 for red, green, blue in pixels)
+    bark = sum(red > green > blue and red < 0.45 for red, green, blue in pixels)
+    assert water > 200 and leafy > 3000 and bark > 50
+    assert len(set(pixels)) > 100  # many shades: a real scene, not a flat fill
+
+
+def test_returning_from_the_tree_restores_the_map_exactly(tmp_path):
+    """Catches: the tree view leaving the map sunk, zoomed wrong, or missing its buttons."""
+    script = (
+        "import sys\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "app = IslandApp(island, build_tree_patch(island), Simulation(island), offscreen=True)\n"
+        "app.save_screenshot(sys.argv[1])\n"  # the very first picture differs slightly (textures still settling)
+        "app.save_screenshot(sys.argv[1])\n"
+        "app.toggle_view(); app.save_screenshot(sys.argv[2])\n"
+        "app.toggle_view(); app.save_screenshot(sys.argv[3])\n"
+        "print('map_island', app.terrain.isHidden(), 'tree_island', app.tree_terrain.isHidden(), "
+        "'blocks', app.voxels.isHidden(), 'clouds', app.clouds.isHidden())\n"
+    )
+    paths = [str(tmp_path / name) for name in ("before.png", "tree.png", "after.png")]
+    result = subprocess.run([sys.executable, "-c", script, *paths], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    before, tree, after = ((tmp_path / name).read_bytes() for name in ("before.png", "tree.png", "after.png"))
+    assert before == after
+    assert before != tree
+    assert "map_island False tree_island True blocks True clouds True" in result.stdout  # only the map's island is showing
+
+
+def test_moving_the_tree_changes_what_the_tree_sees(tmp_path):
+    """Catches: Move tree leaving the old landscape, eye position or map pin in place."""
+    script = (
+        "import sys\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "app = IslandApp(island, build_tree_patch(island), Simulation(island), offscreen=True)\n"
+        "app.save_screenshot(sys.argv[1])\n"  # warm-up picture
+        "app.set_placing(True)\n"
+        "print('sea', app.place_tree(-36000.0, 0.0), app.placement.active)\n"
+        "print('land', app.place_tree(300.0, 900.0), app.placement.active)\n"
+        "print('eye_km', round(app.cameras['tree'].eye[2], 2), 'pin_km', round(app.marker.getTightBounds()[0][2], 2))\n"
+        "print('pins', len(app.render.findAllMatches('**/tree-marker')), 'landscapes', len(app.render.findAllMatches('**/voxel-patch')), "
+        "'islands', len(app.render.findAllMatches('**/island')))\n"
+        "app.save_screenshot(sys.argv[1])\n"
+        "app.set_view('tree'); app.save_screenshot(sys.argv[2])\n"
+        "app.step_back(); print('view', app.view)\n"
+    )
+    paths = [str(tmp_path / name) for name in ("map.png", "summit.png")]
+    result = subprocess.run([sys.executable, "-c", script, *paths], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert "sea False True" in result.stdout  # refused, and still waiting for a click
+    assert "land True False" in result.stdout  # accepted, and Move-tree mode ended
+    assert "eye_km 5.24 pin_km 5.23" in result.stdout  # eye and pin both went to the summit
+    assert "pins 1 landscapes 1 islands 2" in result.stdout  # old pin, blocks and dished island were cleared away
+    assert "view map" in result.stdout  # Esc in the tree view returns to the map
+    image = PNMImage()
+    assert image.read(Filename.fromOsSpecific(paths[1]))
+    snow = [image.getXel(x, image.getYSize() - 80) for x in range(300, image.getXSize(), 16)]
+    assert sum(min(pixel) > 0.85 for pixel in snow) > len(snow) // 2  # white snow blocks underfoot
+
+
+def test_sky_from_the_tree_has_clouds_and_the_sea_is_one_surface(tmp_path):
+    """Catches: an empty sky, or the far sea and the map sea drawn as two surfaces (the flickering band)."""
+    script = (
+        "import sys\n"
+        "import numpy as np\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "app = IslandApp(island, build_tree_patch(island, plant_rng=np.random.default_rng(1)), Simulation(island), offscreen=True)\n"
+        "app.set_view('tree')\n"
+        "look = app.cameras['tree'].state\n"
+        "look.bearing_deg, look.pitch_deg = 80.0, 15.0\n"  # east, toward the cloudy windward side, tilted up
+        "app.save_screenshot(sys.argv[1])\n"
+        "low, high = app.sea.getTightBounds()\n"
+        "print('far_sea_z', abs(round(low[2], 3)), abs(round(high[2], 3)), 'parts', app.sea.getNumChildren())\n"
+    )
+    target = tmp_path / "sky.png"
+    result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert "far_sea_z 0.0 0.0 parts 4" in result.stdout  # level with the map's sea, in four pieces around the map
+    image = PNMImage()
+    assert image.read(Filename.fromOsSpecific(str(target)))
+    upper = [image.getXel(x, y) for x in range(0, image.getXSize(), 8) for y in range(0, image.getYSize() // 2, 8)]
+    cloud = sum(min(pixel) > 0.75 for pixel in upper)
+    blue_sky = sum(blue > 0.8 and red < 0.7 for red, green, blue in upper)
+    assert cloud > 100 and blue_sky > 500  # some of each: clouds, with gaps between them
+
+
+def test_camp_shows_in_the_tree_view_with_the_status_line(tmp_path):
+    """Catches: the camp not drawn, or the world report missing from the screen."""
+    script = (
+        "import sys\n"
+        "import numpy as np\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "world = Simulation(island)\n"
+        "patch = build_tree_patch(island, None, np.random.default_rng(1), world.plant_life)\n"
+        "world.place_band_beside_tree(patch)\n"
+        "app = IslandApp(island, patch, world, offscreen=True)\n"
+        "app.set_view('tree')\n"
+        "site, look = app.camp, app.cameras['tree'].state\n"
+        "look.bearing_deg = np.degrees(np.arctan2(site.fire_x_m - app.patch.tree_x_m, site.fire_y_m - app.patch.tree_y_m)) % 360\n"
+        "look.pitch_deg = -8.0\n"
+        "app.save_screenshot(sys.argv[1])\n"
+        "print('status:', app.status.getText())\n"
+        "from spirit_guide.render.offscreen import activation_policy\n"
+        "print('activation policy', activation_policy())\n"
+        "print('camp parts', sorted(node.getName() for node in app.voxels.find('**/camp').getChildren()))\n"
+        "app.simulation.advance(1.0); app._tick_status = app.status.getText()\n"
+        "print('day after still pictures', app.simulation.day)\n"
+    )
+    target = tmp_path / "camp.png"
+    result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert "status: Year 1, day 121 (dry season)  [1x]" in result.stdout and "Band of 50: camped by the tree, fed 100%" in result.stdout
+    if sys.platform == "darwin":
+        assert "activation policy 2" in result.stdout  # picture runs must not show a Dock icon or take focus
+    assert "camp parts ['fire-ring', 'flames', 'tents']" in result.stdout
+    assert "day after still pictures 1" in result.stdout  # only the one day asked for: drawing pictures passed no time
+    image = PNMImage()
+    assert image.read(Filename.fromOsSpecific(str(target)))
+    pixels = [image.getXel(x, y) for x in range(0, image.getXSize(), 2) for y in range(0, image.getYSize(), 2)]
+    flame = sum(red > 0.95 and 0.4 < green < 0.8 and blue < 0.25 for red, green, blue in pixels)
+    hide = sum(abs(red - 0.77) < 0.12 and abs(green - 0.67) < 0.12 and abs(blue - 0.50) < 0.12 for red, green, blue in pixels)
+    assert flame > 20 and hide > 300
+
+
+def test_tree_view_uses_the_plain_island_picture_and_the_map_the_lined_one(tmp_path):
+    """Catches: zone lines showing on the distant island when seen from the tree."""
+    script = (
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "app = IslandApp(island, build_tree_patch(island), Simulation(island), offscreen=True)\n"
+        "print('map', app.terrain.getTexture().getName(), 'tree', app.tree_terrain.getTexture().getName())\n"
+        "print('same picture', bytes(app.terrain.getTexture().getRamImage()) == bytes(app.tree_terrain.getTexture().getRamImage()))\n"
+        "app.place_tree(300.0, 900.0)\n"
+        "print('after move', app.tree_terrain.getTexture().getName())\n"
+        "app.toggle_overlay()\n"
+        "print('overlay', app.terrain.getTexture().getName(), app.tree_terrain.getTexture().getName())\n"
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert "map natural-map tree natural-ground" in result.stdout
+    assert "same picture False" in result.stdout  # the names are not enough: the pixels must differ too
+    assert "after move natural-ground" in result.stdout
+    assert "overlay biomes biomes" in result.stdout
+
+
+def test_sun_is_in_the_sky_and_a_passing_season_redraws_the_plants(tmp_path):
+    """Catches: no visible sun, or the world moving on without the screen following."""
+    script = (
+        "import sys\n"
+        "import numpy as np\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "world = Simulation(island)\n"
+        "app = IslandApp(island, build_tree_patch(island, None, np.random.default_rng(1), world.plant_life), world, offscreen=True)\n"
+        "print('sun hidden on map', app.sun.disc.isHidden())\n"
+        "app.set_view('tree')\n"
+        "toward, look = app.sun.toward_sun, app.cameras['tree'].state\n"
+        "look.bearing_deg = float(np.degrees(np.arctan2(toward[0], toward[1])) % 360)\n"
+        "look.pitch_deg = float(np.degrees(np.arcsin(toward[2])))\n"
+        "app.save_screenshot(sys.argv[1])\n"
+        "may = toward.copy()\n"
+        "before = app.plants_node\n"
+        "app._show_world(app._run_world(3, app.patch))\n"
+        "print('redrawn after 3 days', app.plants_node is not before)\n"
+        "app._show_world(app._run_world(150, app.patch))\n"
+        "print('redrawn after a season', app.plants_node is not before, 'plant nodes', len(app.voxels.findAllMatches('**/plants')))\n"
+        "print('status', app.status.getText()[:32])\n"
+        "print('sun moved south', bool(app.sun.toward_sun[1] < may[1] - 0.2))\n"
+        "print('moved tree', app.place_tree(300.0, 900.0), len(app.voxels.findAllMatches('**/plants')))\n"
+    )
+    target = tmp_path / "sun.png"
+    result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stderr
+    assert "sun hidden on map True" in result.stdout
+    assert "redrawn after 3 days False" in result.stdout  # plants are redrawn every tenth day, not daily
+    assert "redrawn after a season True plant nodes 1" in result.stdout
+    assert "status Year 1, day 274 (wet season)" in result.stdout
+    assert "sun moved south True" in result.stdout  # May to late September: the mid-morning sun swings south
+    assert "moved tree True 1" in result.stdout
+    image = PNMImage()
+    assert image.read(Filename.fromOsSpecific(str(target)))
+    width, height = image.getXSize(), image.getYSize()
+    centre = [image.getXel(x, y) for x in range(width // 2 - 15, width // 2 + 15, 3) for y in range(height // 2 - 15, height // 2 + 15, 3)]
+    sunny = sum(red > 0.95 and green > 0.9 and 0.6 < blue < 0.8 for red, green, blue in centre)
+    assert sunny > 0.8 * len(centre)  # looking straight at it: a pale yellow sun fills the middle of the view
+
+
+def test_watching_the_band_roam_from_the_map(tmp_path):
+    """Catches: pause and speed controls that do nothing, a food view that never changes, a band marker
+    left behind, or the camp staying beside the tree after the band has gone."""
+    script = (
+        "import sys\n"
+        "import numpy as np\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.sustenance import cells_in_reach\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "world = Simulation(island)\n"
+        "world._rng = np.random.default_rng(3)\n"
+        "patch = build_tree_patch(island, None, np.random.default_rng(1), world.plant_life)\n"
+        "world.place_band_beside_tree(patch)\n"
+        "app = IslandApp(island, patch, world, offscreen=True)\n"
+        "print('start: camp', app.camp is not None, 'markers', len(app.render.findAllMatches('**/band-marker')), 'buttons', app.pause_button['text'], '|', app.speed_button['text'])\n"
+        "app.toggle_pause(); print('paused:', app.pause_button['text'], '|', world.days_due(5.0), '|', app.status.getText()[30:38])\n"
+        "app.next_speed(); print('speed:', app.speed_button['text'], '| paused', world.paused, '|', world.days_due(1.0))\n"
+        "app.set_speed(4); app.set_speed(1)\n"
+        "app.save_screenshot(sys.argv[1])\n"
+        "opening = bytes(app.food_texture.getRamImage())\n"
+        "far = cells_in_reach(world.ecology, 12000.0, 20000.0)\n"
+        "world.ecology.plant_food_kg[far] = 0.0; world.ecology.herbivores[far] = 0.0\n"  # the land changed while another view was showing
+        "app.toggle_food(); print('up to date on opening', bytes(app.food_texture.getRamImage()) != opening)\n"
+        "print('map shows', app.terrain.getTexture().getName(), '| tree view shows', app.tree_terrain.getTexture().getName())\n"
+        "full = bytes(app.food_texture.getRamImage())\n"
+        "app.save_screenshot(sys.argv[2])\n"
+        "world.ecology.plant_food_kg[cells_in_reach(world.ecology, world.band.x_m, world.band.y_m)] = 0.0\n"
+        "pin = app.band_marker.getTightBounds()[0]\n"
+        "app._show_world(app._run_world(5, app.patch))\n"
+        "moved = app.band_marker.getTightBounds()[0]\n"
+        "print('after eating out: travelling or gone', world.band.travelling or world.camp_in(patch) is None, '| camp shown', app.camp is not None,"
+        " '| tents drawn', not app.voxels.find('camp').find('tents').isEmpty(), '| markers', len(app.render.findAllMatches('**/band-marker')),"
+        " '| marker moved', bool(abs(pin[0] - moved[0]) + abs(pin[1] - moved[1]) > 1.0))\n"
+        "print('food picture changed', bytes(app.food_texture.getRamImage()) != full)\n"
+        "app.toggle_overlay(); print('biomes replace food:', app.map_mode); app.toggle_food(); app.toggle_food(); print('food off:', app.map_mode)\n"
+    )
+    paths = [str(tmp_path / name) for name in ("natural.png", "food.png")]
+    result = subprocess.run([sys.executable, "-c", script, *paths], capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stderr
+    out = result.stdout
+    assert "start: camp True markers 1 buttons Pause (Space) | Speed: 1x (1 2 3)" in out
+    assert "paused: Play (Space) | 0 | [paused]" in out
+    assert "speed: Speed: 2x (1 2 3) | paused False | 2" in out  # choosing a speed also un-pauses
+    assert "up to date on opening True" in out  # the food view shows the land as it is now, not as it was at start-up
+    assert "map shows food | tree view shows natural-ground" in out
+    assert "after eating out: travelling or gone True | camp shown False | tents drawn False | markers 1 | marker moved True" in out
+    assert "food picture changed True" in out
+    assert "biomes replace food: biomes" in out and "food off: natural" in out
+    natural, food = ((tmp_path / name).read_bytes() for name in ("natural.png", "food.png"))
+    assert natural != food
