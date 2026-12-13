@@ -7,14 +7,23 @@ from panda3d.core import Filename, PNMImage
 pytestmark = pytest.mark.window  # every test here starts the real game offscreen
 
 
+def run_python(code, *argv, limit=90):
+    """Run code in its own Python, as the game is started, and return what it printed.
+
+    A child still running after `limit` seconds prints where every thread is and stops, and that becomes this
+    test's message. Keep all the limits of one test below faulthandler_timeout in pytest.ini, or that one fires first.
+    """
+    watch = f"import faulthandler; faulthandler.dump_traceback_later({limit}, exit=True)\n"
+    result = subprocess.run([sys.executable, "-c", watch + code, *map(str, argv)],
+                            capture_output=True, text=True, timeout=limit + 10)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
 def render(tmp_path, name, *flags):
     """Run the real game without a window and return the picture it drew."""
     target = tmp_path / name
-    result = subprocess.run(
-        [sys.executable, "-m", "spirit_guide", "--screenshot", str(target), *flags],
-        capture_output=True, text=True, timeout=90,
-    )
-    assert result.returncode == 0, result.stderr
+    run_python("import sys\nfrom spirit_guide.__main__ import main\nsys.exit(main())\n", "--screenshot", target, *flags)
     image = PNMImage()
     assert image.read(Filename.fromOsSpecific(str(target)))
     return image
@@ -76,23 +85,27 @@ def test_returning_from_the_tree_restores_the_map_exactly(tmp_path):
         "from spirit_guide.render.app import IslandApp\n"
         "from spirit_guide.voxels import build_tree_patch\n"
         "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.history import History\n"
         "from spirit_guide.world import build_island\n"
         "island = build_island()\n"
         "app = IslandApp(island, build_tree_patch(island), Simulation(island), offscreen=True)\n"
         "app.save_screenshot(sys.argv[1])\n"  # the very first picture differs slightly (textures still settling)
         "app.save_screenshot(sys.argv[1])\n"
         "app.toggle_view(); app.save_screenshot(sys.argv[2])\n"
-        "app.toggle_view(); app.save_screenshot(sys.argv[3])\n"
+        "app.toggle_view()\n"
+        "app.history = History(app.place()); app._show_nav_buttons()\n"  # Back is rightly lit after the trip: forget it, so all the rest must match
+        "app.save_screenshot(sys.argv[3])\n"
         "print('map_island', app.terrain.isHidden(), 'tree_island', app.tree_terrain.isHidden(), "
         "'blocks', app.voxels.isHidden(), 'clouds', app.clouds.isHidden())\n"
     )
     paths = [str(tmp_path / name) for name in ("before.png", "tree.png", "after.png")]
-    result = subprocess.run([sys.executable, "-c", script, *paths], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr
+    out = run_python(script, *paths)
     before, tree, after = ((tmp_path / name).read_bytes() for name in ("before.png", "tree.png", "after.png"))
-    assert before == after
+    # Compared outside the assert: on GitHub (CI=true) pytest spells out every difference, which for two pictures never ends.
+    restored = before == after
+    assert restored, "the map's picture is not the one from before the visit to the tree"
     assert before != tree
-    assert "map_island False tree_island True blocks True clouds True" in result.stdout  # only the map's island is showing
+    assert "map_island False tree_island True blocks True clouds True" in out  # only the map's island is showing
 
 
 def test_moving_the_tree_changes_what_the_tree_sees(tmp_path):
@@ -117,13 +130,12 @@ def test_moving_the_tree_changes_what_the_tree_sees(tmp_path):
         "app.step_back(); print('view', app.view)\n"
     )
     paths = [str(tmp_path / name) for name in ("map.png", "summit.png")]
-    result = subprocess.run([sys.executable, "-c", script, *paths], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr
-    assert "sea False True" in result.stdout  # refused, and still waiting for a click
-    assert "land True False" in result.stdout  # accepted, and Move-tree mode ended
-    assert "eye_km 5.24 pin_km 5.23" in result.stdout  # eye and pin both went to the summit
-    assert "pins 1 landscapes 1 islands 2" in result.stdout  # old pin, blocks and dished island were cleared away
-    assert "view map" in result.stdout  # Esc in the tree view returns to the map
+    out = run_python(script, *paths)
+    assert "sea False True" in out  # refused, and still waiting for a click
+    assert "land True False" in out  # accepted, and Move-tree mode ended
+    assert "eye_km 5.24 pin_km 5.23" in out  # eye and pin both went to the summit
+    assert "pins 1 landscapes 1 islands 2" in out  # old pin, blocks and dished island were cleared away
+    assert "view map" in out  # Esc in the tree view returns to the map
     image = PNMImage()
     assert image.read(Filename.fromOsSpecific(paths[1]))
     snow = [image.getXel(x, image.getYSize() - 80) for x in range(300, image.getXSize(), 16)]
@@ -149,9 +161,8 @@ def test_sky_from_the_tree_has_clouds_and_the_sea_is_one_surface(tmp_path):
         "print('far_sea_z', abs(round(low[2], 3)), abs(round(high[2], 3)), 'parts', app.sea.getNumChildren())\n"
     )
     target = tmp_path / "sky.png"
-    result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr
-    assert "far_sea_z 0.0 0.0 parts 4" in result.stdout  # level with the map's sea, in four pieces around the map
+    out = run_python(script, target)
+    assert "far_sea_z 0.0 0.0 parts 4" in out  # level with the map's sea, in four pieces around the map
     image = PNMImage()
     assert image.read(Filename.fromOsSpecific(str(target)))
     upper = [image.getXel(x, y) for x in range(0, image.getXSize(), 8) for y in range(0, image.getYSize() // 2, 8)]
@@ -191,13 +202,12 @@ def test_camp_shows_in_the_tree_view_with_the_status_line(tmp_path):
     )
     target = tmp_path / "camp.png"
     without_tents = tmp_path / "no-tents.png"
-    result = subprocess.run([sys.executable, "-c", script, str(target), str(without_tents)], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr
-    assert "status: Year 1, day 121 (dry season)  [1x]" in result.stdout and "Band of 50: camped by the tree, fed 100%" in result.stdout
+    out = run_python(script, target, without_tents)
+    assert "status: Year 1, day 121 (dry season)  [1x]" in out and "Band of 50: camped by the tree, fed 100%" in out
     if sys.platform == "darwin":
-        assert "activation policy 2" in result.stdout  # picture runs must not show a Dock icon or take focus
-    assert "camp parts ['fire-ring', 'flames', 'tents']" in result.stdout
-    assert "day after still pictures 1" in result.stdout  # only the one day asked for: drawing pictures passed no time
+        assert "activation policy 2" in out  # picture runs must not show a Dock icon or take focus
+    assert "camp parts ['fire-ring', 'flames', 'tents']" in out
+    assert "day after still pictures 1" in out  # only the one day asked for: drawing pictures passed no time
     image = PNMImage()
     assert image.read(Filename.fromOsSpecific(str(target)))
     bare = PNMImage()
@@ -226,12 +236,11 @@ def test_tree_view_uses_the_plain_island_picture_and_the_map_the_lined_one(tmp_p
         "app.toggle_overlay()\n"
         "print('overlay', app.terrain.getTexture().getName(), app.tree_terrain.getTexture().getName())\n"
     )
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr
-    assert "map natural-map tree natural-ground" in result.stdout
-    assert "same picture False" in result.stdout  # the names are not enough: the pixels must differ too
-    assert "after move natural-ground" in result.stdout
-    assert "overlay biomes biomes" in result.stdout
+    out = run_python(script)
+    assert "map natural-map tree natural-ground" in out
+    assert "same picture False" in out  # the names are not enough: the pixels must differ too
+    assert "after move natural-ground" in out
+    assert "overlay biomes biomes" in out
 
 
 def test_sun_is_in_the_sky_and_a_passing_season_redraws_the_plants(tmp_path):
@@ -263,14 +272,13 @@ def test_sun_is_in_the_sky_and_a_passing_season_redraws_the_plants(tmp_path):
         "print('moved tree', app.place_tree(300.0, 900.0), len(app.voxels.findAllMatches('**/plants')))\n"
     )
     target = tmp_path / "sun.png"
-    result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True, timeout=180)
-    assert result.returncode == 0, result.stderr
-    assert "sun hidden on map True" in result.stdout
-    assert "redrawn after 3 days False" in result.stdout  # plants are redrawn every tenth day, not daily
-    assert "redrawn after a season True plant nodes 1" in result.stdout
-    assert "status Year 1, day 274 (wet season)" in result.stdout
-    assert "sun moved south True" in result.stdout  # May to late September: the mid-morning sun swings south
-    assert "moved tree True 1" in result.stdout
+    out = run_python(script, target, limit=180)
+    assert "sun hidden on map True" in out
+    assert "redrawn after 3 days False" in out  # plants are redrawn every tenth day, not daily
+    assert "redrawn after a season True plant nodes 1" in out
+    assert "status Year 1, day 274 (wet season)" in out
+    assert "sun moved south True" in out  # May to late September: the mid-morning sun swings south
+    assert "moved tree True 1" in out
     image = PNMImage()
     assert image.read(Filename.fromOsSpecific(str(target)))
     width, height = image.getXSize(), image.getYSize()
@@ -319,9 +327,7 @@ def test_watching_the_band_roam_from_the_map(tmp_path):
         "app.toggle_overlay(); print('biomes replace food:', app.map_mode); app.toggle_food(); app.toggle_food(); print('food off:', app.map_mode)\n"
     )
     paths = [str(tmp_path / name) for name in ("natural.png", "food.png")]
-    result = subprocess.run([sys.executable, "-c", script, *paths], capture_output=True, text=True, timeout=180)
-    assert result.returncode == 0, result.stderr
-    out = result.stdout
+    out = run_python(script, *paths, limit=180)
     assert "start: camp True markers 1 buttons Pause (Space) | Speed: 1x (1 2 3)" in out
     assert "paused: Play (Space) | 0 | [paused]" in out
     assert "speed: Speed: 2x (1 2 3) | paused False | 2" in out  # choosing a speed also un-pauses
@@ -376,9 +382,8 @@ def test_every_item_is_drawn_inside_the_window_and_apart_at_small_sizes(size):
         "assert labels[2:] == [label for label, _ in layout.BUTTONS][2:], labels\n"
         "print('ok')\n"
     )
-    result = subprocess.run([sys.executable, "-c", script, str(size[0]), str(size[1])], capture_output=True, text=True, timeout=90)
-    assert result.returncode == 0, result.stderr
-    assert "ok" in result.stdout
+    out = run_python(script, size[0], size[1])
+    assert "ok" in out
 
 
 def test_back_and_forward_only_change_the_view_and_agree_with_escape():
@@ -416,6 +421,5 @@ def test_back_and_forward_only_change_the_view_and_agree_with_escape():
         "assert world() == start\n"
         "print('ok')\n"
     )
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120)
-    assert result.returncode == 0, result.stderr
-    assert "ok" in result.stdout
+    out = run_python(script, limit=120)
+    assert "ok" in out

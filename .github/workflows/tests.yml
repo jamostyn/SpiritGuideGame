@@ -24,7 +24,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 20   # a green run takes 6 to 7 minutes
     steps:
       - name: Get the source
         uses: actions/checkout@v4
@@ -56,11 +56,14 @@ jobs:
             PANDA_PRC_DIR="$RUNNER_TEMP/prc" python check_display.py
           fi
           rm check_display.py
+      # A stuck test is stopped and named by pytest.ini's time limit. The limit here is for the whole suite; it is
+      # shorter than the job's, so that the next step still runs and says which test was running.
       - name: Tests
+        timeout-minutes: 16
         shell: bash
-        run: python -X faulthandler -m pytest -q --durations=10 2>&1 | tee tests.log
-      # Read back later without signing in (tools/ci_status.py): one annotation per failing test.
+        run: python -u -X faulthandler -m pytest -v --durations=10 2>&1 | tee tests.log
+      # Read back later without signing in (tools/ci_status.py): what stopped the run, then one annotation per failing test.
       - name: Name the failing tests
         if: failure()
         shell: bash
-        run: grep -E '^(FAILED|ERROR) |Fatal Python error' tests.log | head -20 | sed 's/^/::error title=Failing test::/' || true
+        run: python tools/failed_tests.py tests.log
