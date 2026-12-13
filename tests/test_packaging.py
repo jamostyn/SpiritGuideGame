@@ -197,10 +197,20 @@ def test_the_built_app_is_self_tested_on_both_systems_before_it_is_attached():
     """Catches: a build attached to a release without its own self-test having run, or a platform without one."""
     package = read(".github/workflows/package.yml")
     for built in ("Spirit Guide.app/Contents/MacOS/Spirit Guide", "dist\\SpiritGuide-windows-x64.exe"):
-        assert built + '" --self-test' in package or built + '" -ArgumentList "--self-test"' in package
-    assert package.index("--self-test") < package.index("gh release upload")
+        assert built in package and package.index(built) < package.index("gh release upload"), built
+    assert package.count("--self-test") >= 2 and package.index("--self-test") < package.index("gh release upload")
     assert "uses: ./.github/actions/display" in package and "full_tests" in package
     assert "package.yml" in read(".github/workflows/tests.yml") and "dev-tests" in read(".github/workflows/tests.yml")
+
+
+def test_a_failing_build_or_app_check_names_its_reason_on_both_systems():
+    """Catches: a red build whose report says only 'exit code 1' (the first Mac run did)."""
+    package = read(".github/workflows/package.yml")
+    for log in ("build.log", "check.log"):
+        assert package.count(f"--tail") >= 2 and f"{log}" in package
+    for step in ("build_mac", "build_windows", "check_mac", "check_windows"):
+        assert f"steps.{step}.conclusion == 'failure'" in package
+    assert "| tee build.log" in package and package.count("tee build.log") == 2
 
 
 def test_the_version_line_is_the_one_the_release_script_and_build_read():

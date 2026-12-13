@@ -50,3 +50,19 @@ def test_a_run_cut_off_from_outside_names_the_test_that_was_running():
     """Catches: GitHub's own step limit leaving the report empty."""
     assert annotations("tests/test_a.py::test_one PASSED [ 1%]\ntests/test_a.py::test_two ") == [
         "::error title=Run stopped::Cut off while running tests/test_a.py::test_two"]
+
+
+def test_a_failed_build_is_named_by_the_last_lines_of_its_log_in_one_annotation(tmp_path):
+    """Catches: a failed build or app check reporting only 'exit code 1' (the first Mac release build did), or the
+    reason (the END of the log) being cut off in favour of the start."""
+    log = "\n".join(["noise line %d" % i for i in range(100)] + ["", "PyInstaller.exceptions.Boom: 100%", "exit code 1"])
+    text = _reader.tail_annotation("Build of the app (macOS)", log)
+    assert text.startswith("::error title=Build of the app (macOS)::")
+    assert text.endswith("PyInstaller.exceptions.Boom: 100%25%0Aexit code 1") and "noise line 99" in text
+    assert "noise line 10%0A" not in text and "\n" not in text
+    assert "no output at all" in _reader.tail_annotation("t", "\n\n")
+    out = tmp_path / "b.log"
+    out.write_text(log, encoding="utf-8")
+    done = subprocess.run([sys.executable, "-B", str(PROJECT / "tools" / "failed_tests.py"), "--tail", "T", str(out)],
+                          capture_output=True, text=True)
+    assert done.stdout.strip().startswith("::error title=T::") and done.stdout.strip().endswith("exit code 1")

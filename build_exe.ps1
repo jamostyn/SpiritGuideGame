@@ -34,7 +34,11 @@ $test = Start-Process -FilePath "dist\SpiritGuide.exe" -ArgumentList "--self-tes
 Remove-Item Env:\SPIRIT_GUIDE_DATA
 $result = Join-Path $check "self-test.txt"
 if (Test-Path $result) { Get-Content $result }
-if ($test.ExitCode -ne 0) { throw "The built game failed its self-test." }
+if ($test.ExitCode -ne 0) {
+    Write-Host "--- the app's own log (game.log) ---"
+    Get-Content (Join-Path $check "game.log") -Tail 40 -ErrorAction SilentlyContinue
+    throw "The built game failed its self-test (exit code $($test.ExitCode))."
+}
 
 Copy-Item "dist\SpiritGuide.exe" "dist\$release" -Force
 $hash = (Get-FileHash "dist\$release" -Algorithm SHA256).Hash.ToLower()

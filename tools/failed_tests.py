@@ -1,6 +1,7 @@
 """Turn a pytest log into GitHub error annotations, which tools/ci_status.py reads without signing in.
 
     python tools/failed_tests.py tests.log
+    python tools/failed_tests.py --tail "Build of the Mac app" build.log    the last lines of any log, as one annotation
 
 Made for `pytest -v`. First what stopped the run, if something did: the test that was running and the stack of every
 thread (pytest.ini sets the time limit; a crash prints the same). Then one annotation per failing test with its
@@ -25,6 +26,17 @@ MOST = 10  # GitHub keeps ten error annotations per step
 def annotation(title, text):
     text = text.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
     return f"::error title={title}::{text}"
+
+
+TAIL_LINES = 25
+TAIL_LINE_CHARS = 300
+
+
+def tail_annotation(title, log, count=TAIL_LINES):
+    """One annotation holding the last ``count`` non-empty lines of a log (a build or an app check that failed
+    without a test to name), each cut to a readable length."""
+    lines = [line.rstrip()[:TAIL_LINE_CHARS] for line in log.splitlines() if line.strip()]
+    return annotation(title, "\n".join(lines[-count:]) or "no output at all")
 
 
 def messages(lines):
@@ -71,4 +83,7 @@ def annotations(log):
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    print("\n".join(annotations(Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace"))))
+    if sys.argv[1] == "--tail":
+        print(tail_annotation(sys.argv[2], Path(sys.argv[3]).read_text(encoding="utf-8", errors="replace")))
+    else:
+        print("\n".join(annotations(Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace"))))

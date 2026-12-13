@@ -61,27 +61,38 @@ jobs:
         if: failure() && steps.tests.conclusion == 'failure'
         shell: bash
         run: python tools/failed_tests.py tests.log
+      # Each build and each app check keeps its output in a log, and a failure puts that log's last lines into an
+      # annotation (tools/ci_status.py prints them), as the tests do: the report then says why, not only "exit code 1".
       - name: Build the Mac app
+        id: build_mac
         if: runner.os == 'macOS'
-        run: bash build_mac.sh
+        shell: bash
+        run: bash build_mac.sh 2>&1 | tee build.log
+      - name: Build the Windows app
+        id: build_windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: powershell -ExecutionPolicy Bypass -File build_exe.ps1 2>&1 | tee build.log
+      - name: Name the build failure
+        if: failure() && (steps.build_mac.conclusion == 'failure' || steps.build_windows.conclusion == 'failure')
+        shell: bash
+        run: python tools/failed_tests.py --tail "Build of the app (${{ runner.os }})" build.log
       - name: Test the built Mac app
+        id: check_mac
         if: runner.os == 'macOS'
         timeout-minutes: 10
         shell: bash
         run: |
           rm -rf "$RUNNER_TEMP/check" && mkdir -p "$RUNNER_TEMP/check"
           python -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
-          if SPIRIT_GUIDE_DATA="$RUNNER_TEMP/check" "dist/Spirit Guide.app/Contents/MacOS/Spirit Guide" --self-test; then
-            cat "$RUNNER_TEMP/check/self-test.txt"
-          else
-            echo "::error title=Self-test of the built Mac app::$(tr '\n' '|' < "$RUNNER_TEMP/check/self-test.txt" | cut -c1-1500)"
-            echo "--- game.log ---"; cat "$RUNNER_TEMP/check/game.log" || true
-            exit 1
-          fi
-      - name: Build the Windows app
-        if: runner.os == 'Windows'
-        run: powershell -ExecutionPolicy Bypass -File build_exe.ps1
+          set +e
+          SPIRIT_GUIDE_DATA="$RUNNER_TEMP/check" "dist/Spirit Guide.app/Contents/MacOS/Spirit Guide" --self-test
+          code=$?
+          { echo "exit code $code"; cat "$RUNNER_TEMP/check/self-test.txt"; echo "--- game.log ---"; tail -40 "$RUNNER_TEMP/check/game.log"; } > check.log 2>&1
+          cat check.log
+          exit $code
       - name: Test the built Windows app
+        id: check_windows
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: |
@@ -89,14 +100,17 @@ jobs:
           Remove-Item $check -Recurse -ErrorAction SilentlyContinue
           $env:SPIRIT_GUIDE_DATA = $check
           $p = Start-Process -FilePath "dist\SpiritGuide-windows-x64.exe" -ArgumentList "--self-test" -Wait -PassThru
-          $text = Get-Content (Join-Path $check "self-test.txt") -Raw -ErrorAction SilentlyContinue
-          Write-Host $text
-          if ($p.ExitCode -ne 0) {
-            Write-Host "::error title=Self-test of the built Windows app::$(($text -replace "`r?`n", ' | ').Trim())"
-            Write-Host "--- game.log ---"
-            Get-Content (Join-Path $check "game.log") -ErrorAction SilentlyContinue
-            exit 1
-          }
+          $out = @("exit code $($p.ExitCode)")
+          $out += Get-Content (Join-Path $check "self-test.txt") -ErrorAction SilentlyContinue
+          $out += "--- game.log ---"
+          $out += Get-Content (Join-Path $check "game.log") -Tail 40 -ErrorAction SilentlyContinue
+          $out | Set-Content check.log
+          $out | ForEach-Object { Write-Host $_ }
+          if ($p.ExitCode -ne 0) { exit 1 }
+      - name: Name the app-check failure
+        if: failure() && (steps.check_mac.conclusion == 'failure' || steps.check_windows.conclusion == 'failure')
+        shell: bash
+        run: python tools/failed_tests.py --tail "Self-test of the built app (${{ runner.os }})" check.log
       - name: Attach to the draft release (made by release.yml's draft job)
         if: inputs.tag != ''
         shell: bash

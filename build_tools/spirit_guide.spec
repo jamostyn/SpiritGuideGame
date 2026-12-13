@@ -7,7 +7,8 @@
 # whole panda3d package is collected here and then the parts the game never uses are left out: audio,
 # video and model-file readers, physics, vision and the Cg shader tools. That keeps the app smaller and
 # keeps those libraries (some under licences with extra conditions) out of what is given away.
-# If a part left out turns out to be needed, the built app's --self-test fails and says so.
+# A left-out file that a kept one is linked to (Panda3D's core libraries link the Cg runtime) is added back
+# by PyInstaller itself. If a part left out turns out to be needed, the built app's --self-test fails and says so.
 #
 # The licence texts of the libraries (notices/libraries/) are collected first by
 # build_tools/collect_notices.py; they go inside the app together with notices/THIRD_PARTY_NOTICES.md.

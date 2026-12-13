@@ -20,7 +20,9 @@ The full licence texts, copied from the packages the app was built with, are in 
 
 Panda3D's package also holds libraries for sound, video, other model-file formats, physics and
 Nvidia's Cg shader tools. The game uses none of them, and the build leaves them out
-(`build_tools/spirit_guide.spec`), so none of them is inside the app.
+(`build_tools/spirit_guide.spec`), with one exception: Panda3D's own core libraries are linked to
+Nvidia's Cg runtime library, so that one file (`libCg` on a Mac, `cg` on Windows) stays inside the app.
+It is Nvidia's, under Nvidia's own terms for the Cg runtime, which are not reproduced here.
 
 ## The game itself
 

@@ -37,8 +37,15 @@ export PYINSTALLER_CONFIG_DIR="$PWD/build/.pyinstaller-cache"
 # window. It writes its answer to a throwaway data folder (never the real one).
 CHECK="$PWD/build/self-test-data"
 rm -rf "$CHECK"
-SPIRIT_GUIDE_DATA="$CHECK" "$APP/Contents/MacOS/Spirit Guide" --self-test
-cat "$CHECK/self-test.txt"
+if SPIRIT_GUIDE_DATA="$CHECK" "$APP/Contents/MacOS/Spirit Guide" --self-test; then
+    cat "$CHECK/self-test.txt"
+else
+    echo "The built app failed its self-test (exit code $?)."
+    cat "$CHECK/self-test.txt" 2>&1 || echo "It wrote no result."
+    echo "--- the app's own log (game.log) ---"
+    tail -40 "$CHECK/game.log" 2>&1 || echo "It wrote no log."
+    exit 1
+fi
 
 rm -f "dist/$ZIP" "dist/$ZIP.sha256"
 ditto -c -k --keepParent "$APP" "dist/$ZIP"
