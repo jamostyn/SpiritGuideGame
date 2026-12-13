@@ -13,6 +13,7 @@ from panda3d.core import AmbientLight, CardMaker, Fog, GraphicsPipeSelection, Li
 from .. import config as cfg
 from .. import voxels
 from ..biomes import BIOME_ID, BIOMES
+from ..frozen import is_frozen
 from ..history import History
 from . import layout, shortcuts, textures
 from ..local_plants import cleared_around
@@ -78,6 +79,8 @@ def configure_window(offscreen, display=None):
     loadPrcFileData("", f"win-size {width} {height}")
     loadPrcFileData("", "framebuffer-multisample 1\nmultisamples 4")  # smooth edges
     loadPrcFileData("", "sync-video 1")
+    if is_frozen():   # Panda3D's own setting names a cache folder in the player's home folder; the game writes only to its data folder
+        loadPrcFileData("", "model-cache-dir\nmodel-cache-textures #f")
     if offscreen:
         stay_off_screen()
         loadPrcFileData("", "window-type offscreen")
@@ -599,11 +602,15 @@ class IslandApp(ShowBase):
     def toggle_view(self):
         self.set_view(TREE_VIEW if self.view == MAP_VIEW else MAP_VIEW)
 
+    def draw_frames(self, count=3):
+        """Run a few frames so everything changed since the last one is drawn."""
+        for _ in range(count):
+            self.taskMgr.step()
+
     def save_screenshot(self, path):
         """Draw a few frames and save the view as an image (used to check the display)."""
         from panda3d.core import Filename
 
-        for _ in range(3):
-            self.taskMgr.step()
+        self.draw_frames()
         if not self.win.saveScreenshot(Filename.fromOsSpecific(str(path))):
             raise OSError(f"could not save screenshot to {path}")

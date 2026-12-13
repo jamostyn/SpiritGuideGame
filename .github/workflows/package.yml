@@ -1,0 +1,117 @@
+name: Package
+
+# Not started by itself: tests.yml (every push to dev-tests) and release.yml (every version tag) call it.
+# On a Mac with an Apple chip and on Windows: install the pinned tools, optionally run the whole test
+# suite, build the app, run the BUILT app's own --self-test (it builds the world and draws both views
+# without a window), work out the SHA-256. With a release tag the app and its .sha256 are attached to the
+# draft release that release.yml's "draft" job made (only that job creates a release: drafts do not lock a
+# tag, so two jobs each creating one made two). Without a tag they are kept for 7 days as the run's files.
+# Any failing step stops that platform. Nothing is signed (that costs money).
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        default: ''          # '' = no release: nothing is attached to one
+      full_tests:
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false   # one system failing should not hide the other's result
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50   # tests 6-7 min and the build under 15 on a normal day; the rest is room
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Get the source
+        uses: actions/checkout@v4
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The tag must match the version inside the game
+        if: inputs.tag != ''
+        shell: bash
+        run: |
+          version="$(python -c "import spirit_guide; print(spirit_guide.__version__)")"
+          test "v$version" = "$TAG" || { echo "Tag $TAG but the game says version $version"; exit 1; }
+      - name: Install what the game needs
+        run: python -m pip install -r requirements.txt
+      - name: Check the display
+        uses: ./.github/actions/display
+      # A stuck test is stopped and named by pytest.ini's time limit; this limit is for the whole suite and is
+      # shorter than the job's, so that the next step still runs and says which test was running.
+      - name: Tests (the whole suite)
+        id: tests
+        if: inputs.full_tests
+        timeout-minutes: 16
+        shell: bash
+        run: python -u -X faulthandler -m pytest -v --durations=10 2>&1 | tee tests.log
+      # Read back later without signing in (tools/ci_status.py): what stopped the run, then one annotation per failing test.
+      - name: Name the failing tests
+        if: failure() && steps.tests.conclusion == 'failure'
+        shell: bash
+        run: python tools/failed_tests.py tests.log
+      - name: Build the Mac app
+        if: runner.os == 'macOS'
+        run: bash build_mac.sh
+      - name: Test the built Mac app
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/check" && mkdir -p "$RUNNER_TEMP/check"
+          python -c "import platform; assert platform.machine() == 'arm64', platform.machine()"
+          if SPIRIT_GUIDE_DATA="$RUNNER_TEMP/check" "dist/Spirit Guide.app/Contents/MacOS/Spirit Guide" --self-test; then
+            cat "$RUNNER_TEMP/check/self-test.txt"
+          else
+            echo "::error title=Self-test of the built Mac app::$(tr '\n' '|' < "$RUNNER_TEMP/check/self-test.txt" | cut -c1-1500)"
+            echo "--- game.log ---"; cat "$RUNNER_TEMP/check/game.log" || true
+            exit 1
+          fi
+      - name: Build the Windows app
+        if: runner.os == 'Windows'
+        run: powershell -ExecutionPolicy Bypass -File build_exe.ps1
+      - name: Test the built Windows app
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          $check = Join-Path $env:RUNNER_TEMP "check"
+          Remove-Item $check -Recurse -ErrorAction SilentlyContinue
+          $env:SPIRIT_GUIDE_DATA = $check
+          $p = Start-Process -FilePath "dist\SpiritGuide-windows-x64.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $text = Get-Content (Join-Path $check "self-test.txt") -Raw -ErrorAction SilentlyContinue
+          Write-Host $text
+          if ($p.ExitCode -ne 0) {
+            Write-Host "::error title=Self-test of the built Windows app::$(($text -replace "`r?`n", ' | ').Trim())"
+            Write-Host "--- game.log ---"
+            Get-Content (Join-Path $check "game.log") -ErrorAction SilentlyContinue
+            exit 1
+          }
+      - name: Attach to the draft release (made by release.yml's draft job)
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then asset="SpiritGuide-mac-arm64.zip"; else asset="SpiritGuide-windows-x64.exe"; fi
+          cat "dist/$asset.sha256"
+          gh release upload "$TAG" "dist/$asset" "dist/$asset.sha256" --clobber
+      - name: Keep the built app with this run (no release)
+        if: inputs.tag == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpiritGuide-${{ runner.os }}
+          path: |
+            dist/SpiritGuide-*
+          retention-days: 7
+          if-no-files-found: error

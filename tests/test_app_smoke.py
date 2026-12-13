@@ -430,3 +430,12 @@ def test_back_and_forward_only_change_the_view_and_agree_with_escape():
     )
     out = run_python(script, limit=120)
     assert "ok" in out
+
+
+def test_the_self_test_of_the_real_game_draws_both_views_and_passes():
+    """Catches: `--self-test` (the check every release build runs on the built app) failing or passing on a game that cannot draw."""
+    from spirit_guide import data_folder
+    result = data_folder.self_test_file()
+    result.unlink(missing_ok=True)
+    run_python("import sys\nfrom spirit_guide.__main__ import main\nsys.exit(main())\n", "--self-test", limit=150)
+    assert result.read_text(encoding="utf-8").startswith("self-test OK"), result.read_text(encoding="utf-8")

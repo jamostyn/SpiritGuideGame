@@ -4,3 +4,7 @@ __pycache__/
 .DS_Store
 data_folder.local.txt
 private-words.local.txt
+build/
+dist/
+.venv-build/
+notices/libraries/

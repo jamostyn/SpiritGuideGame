@@ -1,14 +1,9 @@
 name: Tests
 
-# Runs the whole test suite (the tests that draw the game offscreen included) on Windows and an
-# Apple-chip Mac for every push to the test branch dev-tests. Tests only: nothing is built or
-# released. Made-up data only.
-#
-# Display: the game is drawn into an offscreen buffer (no window), which needs an OpenGL driver but
-# no screen, so no virtual display (SDL's dummy video driver, Xvfb) is involved: this is Panda3D, not
-# pygame. The "Check the display" step opens one offscreen buffer first and fails loudly if the
-# machine cannot; if it cannot, the job switches Panda3D to its built-in software renderer
-# (load-display p3tinydisplay) through a Config.prc, and says so in the log.
+# Runs for every push to the test branch dev-tests: the whole test suite (the tests that draw the game
+# offscreen included), then the packaged app is built and its own --self-test run, on Windows and an
+# Apple-chip Mac. Nothing is released: the built apps are only kept for 7 days with the run. All the steps
+# are package.yml's, the same ones a release runs. Made-up data only.
 on:
   push:
     branches: [dev-tests]
@@ -19,51 +14,6 @@ permissions:
 
 jobs:
   test:
-    strategy:
-      fail-fast: false   # one system failing should not hide the other's result
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20   # a green run takes 6 to 7 minutes
-    steps:
-      - name: Get the source
-        uses: actions/checkout@v4
-      - name: Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install what the game needs
-        run: python -m pip install -r requirements.txt
-      - name: Check the display
-        shell: bash
-        run: |
-          cat > check_display.py <<'EOF'
-          import sys
-          from panda3d.core import loadPrcFileData
-          loadPrcFileData("", "window-type offscreen")
-          from direct.showbase.ShowBase import ShowBase
-          base = ShowBase()
-          print("display ok:", base.win.getGsg().getDriverRenderer())
-          base.destroy()
-          EOF
-          if python check_display.py; then
-            echo "Default display works."
-          else
-            echo "Default display failed; switching Panda3D to its software renderer."
-            mkdir -p "$RUNNER_TEMP/prc"
-            echo "load-display p3tinydisplay" > "$RUNNER_TEMP/prc/Config.prc"
-            echo "PANDA_PRC_DIR=$RUNNER_TEMP/prc" >> "$GITHUB_ENV"
-            PANDA_PRC_DIR="$RUNNER_TEMP/prc" python check_display.py
-          fi
-          rm check_display.py
-      # A stuck test is stopped and named by pytest.ini's time limit. The limit here is for the whole suite; it is
-      # shorter than the job's, so that the next step still runs and says which test was running.
-      - name: Tests
-        timeout-minutes: 16
-        shell: bash
-        run: python -u -X faulthandler -m pytest -v --durations=10 2>&1 | tee tests.log
-      # Read back later without signing in (tools/ci_status.py): what stopped the run, then one annotation per failing test.
-      - name: Name the failing tests
-        if: failure()
-        shell: bash
-        run: python tools/failed_tests.py tests.log
+    uses: ./.github/workflows/package.yml
+    with:
+      full_tests: true
