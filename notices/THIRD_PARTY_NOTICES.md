@@ -20,9 +20,16 @@ The full licence texts, copied from the packages the app was built with, are in 
 
 Panda3D's package also holds libraries for sound, video, other model-file formats, physics and
 Nvidia's Cg shader tools. The game uses none of them, and the build leaves them out
-(`build_tools/spirit_guide.spec`), with one exception: Panda3D's own core libraries are linked to
-Nvidia's Cg runtime library, so that one file (`libCg` on a Mac, `cg` on Windows) stays inside the app.
-It is Nvidia's, under Nvidia's own terms for the Cg runtime, which are not reproduced here.
+(`build_tools/spirit_guide.spec`), with one exception, on Windows only:
+
+- **Nvidia Cg runtime (`cg.dll`, in the Windows program only).** Panda3D's Windows core libraries are linked to
+  it, so it stays. It belongs to Nvidia Corporation, not to this game or to Panda3D, and is under Nvidia's own
+  Cg Toolkit licence. That licence's text was not read here; according to Debian's quotation of the Cg 3.1.0013
+  licence, the runtime may be passed on with an application provided its binaries are unmodified (apart from
+  compression). So the build never strips, packs or edits it, and refuses to build unless the bundled file is
+  byte for byte the one in the Panda3D package (`build_tools/binaries_check.py`).
+- **The Mac app does not hold it.** The Mac Cg library has no Apple-chip code, no Apple-chip part of Panda3D uses
+  it, and the build takes it out (and the other Intel-only files) from the Mac app.
 
 ## The game itself
 

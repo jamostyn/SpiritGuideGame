@@ -229,3 +229,87 @@ def test_the_pins_cover_every_library_and_build_tool():
         for line in read(name).splitlines():
             if line.strip() and not line.startswith(("#", "-r")):
                 assert re.fullmatch(r"[A-Za-z0-9_.-]+==[\w.]+", line.strip()), (name, line)
+
+
+# --- what goes into the app (build_tools/binaries_check.py) ---------------------------------------------------------
+
+@pytest.fixture
+def checks():
+    spec = importlib.util.spec_from_file_location("binaries_check", PROJECT / "build_tools" / "binaries_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def fake_lipo(types):
+    """A stand-in for `lipo -archs FILE`: ``types`` = {file name: CPU types, or None for 'not a Mac library'}."""
+    def run(command, **kwargs):
+        found = types[Path(command[-1]).name]
+        return SimpleNamespace(returncode=1 if found is None else 0, stdout=" ".join(found or ()))
+    return run
+
+
+def test_files_without_arm64_code_are_taken_out_by_name_and_nothing_else(checks):
+    """Catches: the Mac build refusing the whole app because of Intel-only files (libCg, the Rocket files), or a
+    needed arm64 library being dropped with them."""
+    entries = [("panda3d/libCg.dylib", "/w/libCg.dylib", "BINARY"), ("panda3d/libpanda.dylib", "/w/libpanda.dylib", "BINARY"),
+               ("panda3d/rocket.so", "/w/rocket.so", "EXTENSION"), ("x/notes.txt", "/w/notes.txt", "DATA"),
+               ("python", "/w/python", "BINARY")]
+    run = fake_lipo({"libCg.dylib": ["x86_64", "i386"], "libpanda.dylib": ["x86_64", "arm64"], "rocket.so": ["x86_64"],
+                     "python": None})
+    kept, gone = checks.drop_without_arm64(entries, run)
+    assert gone == ["libCg.dylib", "rocket.so"]
+    assert [e[1] for e in kept] == ["/w/libpanda.dylib", "/w/notes.txt", "/w/python"]
+
+
+def test_the_build_stops_with_the_files_name_if_one_without_arm64_code_would_stay(checks):
+    """Catches: the filter and the final check agreeing by accident: the check must look again at what is kept."""
+    entries = [("a", "/w/libOld.dylib", "BINARY")]
+    calls = []
+
+    def lying(command, **kwargs):   # says arm64 the first time, as a filter that missed it would
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout="arm64" if len(calls) == 1 else "x86_64")
+
+    with pytest.raises(SystemExit, match="libOld.dylib"):
+        checks.drop_without_arm64(entries, lying)
+
+
+def test_the_real_mac_wheel_loses_its_intel_only_files_and_keeps_the_core_libraries(checks):
+    """Catches: the real list of Panda3D files (as installed here and on GitHub's Mac) not getting through the filter."""
+    if sys.platform != "darwin" or checks.architectures(Path(sys.executable)) is None:
+        pytest.skip("needs a Mac with lipo")
+    import panda3d
+    folder = Path(panda3d.__file__).parent
+    names = ("libCg.dylib", "libp3rocket.1.10.dylib", "libpanda.1.10.dylib", "libpandagl.dylib", "libp3tinydisplay.dylib")
+    entries = [(f"panda3d/{name}", str(folder / name), "BINARY") for name in names]   # lipo is slow: only the ones that matter
+    kept, gone = checks.drop_without_arm64(entries)
+    assert "libCg.dylib" in gone and "libp3rocket.1.10.dylib" in gone
+    assert {"libpanda.1.10.dylib", "libpandagl.dylib", "libp3tinydisplay.dylib"} <= {Path(e[1]).name for e in kept}
+
+
+def _cg_files(tmp_path, content=b"nvidia bytes"):
+    import base64, hashlib
+    dll = tmp_path / "cg.dll"
+    dll.write_bytes(content)
+    digest = base64.urlsafe_b64encode(hashlib.sha256(b"nvidia bytes").digest()).decode().rstrip("=")
+    record = SimpleNamespace(name="cg.dll", hash=SimpleNamespace(mode="sha256", value=digest))
+    return [("panda3d/cg.dll", str(dll), "BINARY")], lambda package: SimpleNamespace(files=[record])
+
+
+def test_nvidias_runtime_is_bundled_only_if_it_is_byte_for_byte_the_wheels_file(checks, tmp_path):
+    """Catches: cg.dll being changed (stripped, packed, edited) on its way into the app, which Nvidia's licence forbids."""
+    entries, package = _cg_files(tmp_path)
+    checks.require_unmodified(entries, "panda3d", package)
+    entries, package = _cg_files(tmp_path, b"packed bytes")
+    with pytest.raises(SystemExit, match="cg.dll was changed"):
+        checks.require_unmodified(entries, "panda3d", package)
+    with pytest.raises(SystemExit, match="not in panda3d's own file list"):
+        checks.require_unmodified(entries, "panda3d", lambda package: SimpleNamespace(files=[]))
+
+
+def test_the_notice_says_who_owns_cg_where_it_stays_and_on_what_condition():
+    """Catches: shipping Nvidia's runtime without the condition and owner named, or the Mac app wrongly said to hold it."""
+    text = read("notices/THIRD_PARTY_NOTICES.md")
+    for needle in ("Nvidia", "unmodified", "Debian", "Windows", "Mac app"):
+        assert needle in text, needle
