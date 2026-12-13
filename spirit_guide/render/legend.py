@@ -5,20 +5,19 @@ from direct.gui.OnscreenText import OnscreenText
 from panda3d.core import TextNode
 
 from ..biomes import BIOMES
-
-ROW_HEIGHT = 0.062  # Screen units; fits all biomes down the left edge.
-SWATCH = 0.022  # Half-size of each colour square.
-TEXT_SCALE = 0.042
+from .layout import LEGEND_ROW_HEIGHT as ROW_HEIGHT, LEGEND_SWATCH as SWATCH, LEGEND_TEXT_LEFT, LEGEND_TEXT_SCALE as TEXT_SCALE
+from .layout import LEGEND_WIDTH, legend_height  # the sizes live in layout.py, which also checks the legend against the rest of the screen
+from .. import config as cfg
 
 
 def build_legend(base):
     """A hidden panel listing BIOMES; call .show() / .hide() on the result."""
-    height = ROW_HEIGHT * (len(BIOMES) + 0.6)
+    height = legend_height()
     panel = DirectFrame(
         parent=base.a2dTopLeft,
         frameColor=(0, 0, 0, 0.55),
-        frameSize=(0, 0.74, -height, 0),
-        pos=(0.03, 0, -0.03),
+        frameSize=(0, LEGEND_WIDTH, -height, 0),
+        pos=(cfg.SCREEN_MARGIN, 0, -cfg.SCREEN_MARGIN),
     )
     for row, biome in enumerate(BIOMES):
         z = -ROW_HEIGHT * (row + 0.8)
@@ -30,7 +29,7 @@ def build_legend(base):
             pos=(0.05, 0, z + 0.012),
         )
         OnscreenText(
-            text=biome.name, parent=panel, pos=(0.095, z), scale=TEXT_SCALE,
+            text=biome.name, parent=panel, pos=(LEGEND_TEXT_LEFT, z), scale=TEXT_SCALE,
             fg=(1, 1, 1, 1), align=TextNode.ALeft,
         )
     panel.hide()

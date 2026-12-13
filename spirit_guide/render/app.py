@@ -8,12 +8,12 @@ import numpy as np
 from direct.gui.DirectGui import DirectButton
 from direct.gui.OnscreenText import OnscreenText
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import AmbientLight, CardMaker, Fog, LineSegs, TextNode, loadPrcFileData
+from panda3d.core import AmbientLight, CardMaker, Fog, GraphicsPipeSelection, LineSegs, TextNode, loadPrcFileData
 
 from .. import config as cfg
 from .. import voxels
 from ..biomes import BIOME_ID, BIOMES
-from . import textures
+from . import layout, textures
 from ..local_plants import cleared_around
 from ..camp import clearing_radius_m, tent_count
 from .band_marker import build_band_marker
@@ -53,10 +53,21 @@ MARKER_HEIGHT_KM = 1.5  # Tall enough to find the tree from the far zoom.
 MARKER_COLOUR = (1.0, 0.85, 0.2, 1.0)
 
 
-def configure_window(offscreen):
+def screen_size():
+    """The screen's (width, height) in pixels, or None if it cannot be asked (no screen, as in the offscreen run)."""
+    try:
+        pipe = GraphicsPipeSelection.getGlobalPtr().makeDefaultPipe()
+        size = (pipe.getDisplayWidth(), pipe.getDisplayHeight()) if pipe is not None else None
+    except Exception:  # a machine that cannot say simply gets the wanted size
+        return None
+    return size if size and min(size) > 0 else None
+
+
+def configure_window(offscreen, display=None):
     """Window settings; must run before the window is created."""
+    width, height = layout.start_size(display)
     loadPrcFileData("", f"window-title {cfg.WINDOW_TITLE}")
-    loadPrcFileData("", f"win-size {cfg.WINDOW_SIZE[0]} {cfg.WINDOW_SIZE[1]}")
+    loadPrcFileData("", f"win-size {width} {height}")
     loadPrcFileData("", "framebuffer-multisample 1\nmultisamples 4")  # smooth edges
     loadPrcFileData("", "sync-video 1")
     if offscreen:
@@ -75,8 +86,11 @@ class IslandApp(ShowBase):
         self._cloud_seconds = 0.0
         self.plants_node = None
         self._food_drawn_for = None
-        configure_window(offscreen)
+        self._display = None if offscreen else screen_size()
+        self._resize_tries = 0
+        configure_window(offscreen, self._display)
         super().__init__()
+        self.accept("aspectRatioChanged", self._place_text)
         self.disableMouse()  # replace Panda3D's default camera control with ours
         self.setBackgroundColor(*cfg.SKY_COLOR, 1.0)  # opaque, so saved pictures show the sky
 
@@ -109,16 +123,18 @@ class IslandApp(ShowBase):
         self.placement = TreePlacement(self, island, self.place_tree)
         self._show_patch(patch)
         self.legend = build_legend(self)
+        # Both wrap onto more lines when the window is narrow; _place_text keeps them clear of the legend and the buttons.
         self.hint = OnscreenText(
-            text="", parent=self.a2dBottomLeft, pos=(0.04, 0.04), scale=0.04,
+            text="", parent=self.a2dBottomLeft, scale=cfg.TEXT_SCALE,
             fg=(1, 1, 1, 0.85), shadow=(0, 0, 0, 0.6), align=TextNode.ALeft,
         )
         self.status = OnscreenText(
-            text="", parent=self.a2dTopCenter, pos=(0, -0.07), scale=0.04,
-            fg=(1, 1, 1, 0.9), shadow=(0, 0, 0, 0.6), align=TextNode.ACenter,
+            text="", parent=self.a2dTopLeft, scale=cfg.TEXT_SCALE,
+            fg=(1, 1, 1, 0.9), shadow=(0, 0, 0, 0.6), align=TextNode.ALeft,
         )
-        self.status.setText(self.simulation.status())
+        self._set_status()
         # The tree view locks the mouse, so every button belongs to the map; keys work in both.
+        # Rows and groups (time | spirit tree | map layers) are listed in layout.BUTTONS; the labels here must match it.
         self.pause_button = self._build_button("", "space", self.toggle_pause, row=0)
         self.speed_button = self._build_button("", None, self.next_speed, row=1)
         for key, speed in zip("123", cfg.GAME_SPEEDS):
@@ -173,7 +189,7 @@ class IslandApp(ShowBase):
 
     def _show_world(self, new_plant_tables):
         """Bring the screen up to date after the world moved on."""
-        self.status.setText(self.simulation.status())
+        self._set_status()
         self.sun.set_day(self.simulation.day_of_year)
         self.sun.stand_over(self.cameras[TREE_VIEW].eye)
         if new_plant_tables is not None:
@@ -191,9 +207,11 @@ class IslandApp(ShowBase):
 
     def _build_button(self, label, key, action, row):
         """A clickable button in the bottom-right corner that also answers to a key."""
+        x, z = layout.button_position(row)
+        half = layout.button_half_width() / cfg.BUTTON_SCALE
         button = DirectButton(
-            parent=self.a2dBottomRight, text=label, command=action, scale=0.05,
-            pos=(-0.24, 0, 0.07 + 0.11 * row), frameSize=(-4.2, 4.2, -0.6, 1.1),
+            parent=self.a2dBottomRight, text=label, command=action, scale=cfg.BUTTON_SCALE,
+            pos=(x, 0, z), frameSize=(-half, half, -0.6, 1.1),
             frameColor=(0, 0, 0, 0.55), text_fg=(1, 1, 1, 1), relief=1,
         )
         if key is not None:
@@ -235,11 +253,11 @@ class IslandApp(ShowBase):
     def place_tree(self, x_m, y_m):
         """Move the spirit tree to a map position. Returns False (and changes nothing) if it is not land."""
         if not voxels.is_land(self.island, x_m, y_m):
-            self.hint.setText(SEA_HINT)
+            self._set_hint(SEA_HINT)
             return False
         self._wait_for_world()
         self._show_patch(voxels.build_tree_patch(self.island, (x_m, y_m), plant_life=self.simulation.plant_life))
-        self.status.setText(self.simulation.status())
+        self._set_status()
         self.set_view(self.view)  # re-apply what this view shows and hides to the new pieces; also ends Move-tree mode
         return True
 
@@ -333,7 +351,56 @@ class IslandApp(ShowBase):
     def _show_hint(self):
         placing = self.placement.active
         food = FOOD_HINT if self.map_mode == FOOD_MODE and self.view == MAP_VIEW else ""
-        self.hint.setText(PLACING_HINT if placing else food + HINT[self.view])
+        self._set_hint(PLACING_HINT if placing else food + HINT[self.view])
+
+    def _set_hint(self, text):
+        self.hint.setText(text)
+        self._place_text()
+
+    def _set_status(self):
+        self.status.setText(self.simulation.status())
+        self._place_text()
+
+    def _place_text(self, *_):
+        """Wrap the hint and the status to the room the window has and put them where layout.py says (also when the window is resized)."""
+        aspect = self.getAspectRatio()
+        height = layout.screen_units(aspect)[1]
+        p = layout.plan(aspect)
+        for text, wrap, rect_and_z, x, z_offset in (
+            (self.hint, p.hint_wrap, layout.hint_rect(aspect, self.hint.getText()), p.hint_x, 0.0),
+            (self.status, p.status_wrap, layout.status_rect(aspect, self.status.getText()), p.status_x, -height),
+        ):
+            text.textNode.setWordwrap(wrap / cfg.TEXT_SCALE)
+            text.setPos(x, rect_and_z[1] + z_offset)
+
+    def windowEvent(self, win):
+        """Panda3D has no smallest-window setting (1.10.16), so a too-small window is put right once the person stops dragging."""
+        super().windowEvent(win)
+        if win is not self.win or self.time_stands_still:
+            return
+        props = win.getProperties()
+        self.taskMgr.remove("fit-window")
+        if props.getMinimized() or props.getFullscreen():
+            return
+        size = (props.getXSize(), props.getYSize())
+        wanted = layout.min_window_size(self._display)
+        if size[0] >= wanted[0] and size[1] >= wanted[1]:
+            self._resize_tries = 0
+        else:
+            self.taskMgr.doMethodLater(cfg.WINDOW_RESIZE_SETTLE_S, self._fit_window, "fit-window")
+
+    def _fit_window(self, task):
+        """Grow a window that is still too small to the smallest size; give up after a few tries so a refusing window manager cannot loop."""
+        from panda3d.core import WindowProperties
+
+        props = self.win.getProperties()
+        wanted = layout.min_window_size(self._display)
+        if self._resize_tries < cfg.WINDOW_RESIZE_TRIES:
+            self._resize_tries += 1
+            fixed = WindowProperties()
+            fixed.setSize(max(props.getXSize(), wanted[0]), max(props.getYSize(), wanted[1]))
+            self.win.requestProperties(fixed)
+        return task.done
 
     # --- time -----------------------------------------------------------------------
 
@@ -356,7 +423,7 @@ class IslandApp(ShowBase):
     def _show_pace(self):
         self.pause_button["text"] = "Play (Space)" if self.simulation.paused else "Pause (Space)"
         self.speed_button["text"] = f"Speed: {self.simulation.speed}x (1 2 3)"
-        self.status.setText(self.simulation.status())
+        self._set_status()
 
     # --- the band on screen -------------------------------------------------------------
 

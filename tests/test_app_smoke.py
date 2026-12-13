@@ -332,3 +332,49 @@ def test_watching_the_band_roam_from_the_map(tmp_path):
     assert "biomes replace food: biomes" in out and "food off: natural" in out
     natural, food = ((tmp_path / name).read_bytes() for name in ("natural.png", "food.png"))
     assert natural != food
+
+
+@pytest.mark.parametrize("size", [(600, 600), (800, 600), (1700, 600)], ids=["smallest-1to1", "4to3", "wide"])
+def test_every_item_is_drawn_inside_the_window_and_apart_at_small_sizes(size):
+    """Catches: text or buttons drawn off-screen or on top of each other at the smallest size, at 4:3 and wide (drawn, not just computed)."""
+    script = (
+        "import sys, itertools\n"
+        "from spirit_guide import config as cfg\n"
+        "cfg.WINDOW_SIZE = (int(sys.argv[1]), int(sys.argv[2]))\n"
+        "from spirit_guide.render.app import IslandApp\n"
+        "from spirit_guide.render import layout\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "app = IslandApp(island, build_tree_patch(island), Simulation(island), offscreen=True)\n"
+        "app.set_overlay(True)\n"  # shows the legend
+        "aspect = app.getAspectRatio()\n"
+        "width, height = layout.screen_units(aspect)\n"
+        "from panda3d.core import Point3\n"
+        "def rect(node):\n"
+        "    if hasattr(node, 'textNode'):\n"  # drawn text: its box in the text's own units, moved into screen units
+        "        t = node.textNode\n"
+        "        m = t.getTransform()\n"  # the text's scale and position are kept in the text node's own transform
+        "        low = app.aspect2d.getRelativePoint(node.getParent(), m.xformPoint(Point3(t.getLeft(), 0, t.getBottom())))\n"
+        "        high = app.aspect2d.getRelativePoint(node.getParent(), m.xformPoint(Point3(t.getRight(), 0, t.getTop())))\n"
+        "    else:\n"  # a frame (legend panel, button): its drawn rectangle in its own units
+        "        l, r, b, t = node['frameSize']\n"
+        "        low = app.aspect2d.getRelativePoint(node, Point3(l, 0, b))\n"
+        "        high = app.aspect2d.getRelativePoint(node, Point3(r, 0, t))\n"
+        "    return (low[0], low[2], high[0], high[2])\n"
+        "items = {'hint': app.hint, 'status': app.status, 'legend': app.legend}\n"
+        "items.update({f'button{i}': b for i, b in enumerate(app.map_buttons)})\n"
+        "rects = {name: rect(node) for name, node in items.items()}\n"
+        "half_w, half_h = width / 2 + 1e-6, height / 2 + 1e-6\n"
+        "for name, r in rects.items():\n"
+        "    assert -half_w <= r[0] and r[2] <= half_w and -half_h <= r[1] and r[3] <= half_h, (name, r)\n"
+        "for (a, ra), (b, rb) in itertools.combinations(rects.items(), 2):\n"
+        "    assert not (ra[0] < rb[2] and rb[0] < ra[2] and ra[1] < rb[3] and rb[1] < ra[3]), (a, b, ra, rb)\n"
+        "labels = [b['text'] for b in app.map_buttons]\n"
+        "assert labels[2:] == [label for label, _ in layout.BUTTONS][2:], labels\n"
+        "print('ok')\n"
+    )
+    result = subprocess.run([sys.executable, "-c", script, str(size[0]), str(size[1])], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout

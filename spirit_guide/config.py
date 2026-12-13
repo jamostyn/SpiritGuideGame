@@ -229,7 +229,18 @@ CONFLUENCE_TAPER_M = 40.0  # a tributary stops meandering over its last stretch 
 # --- Display --------------------------------------------------------------
 WORLD_UNITS_PER_M = 0.001  # One screen unit is one kilometre.
 VERTICAL_EXAGGERATION = 1.0  # True scale.
-WINDOW_SIZE = (1280, 800)
+WINDOW_SIZE = (1280, 800)  # the size asked for at start; shrunk to fit a smaller screen (render/layout.py)
+START_SCREEN_SHARE = 0.9  # the start window takes at most this share of the screen's width and height
+MIN_TEXT_HEIGHT_PX = 12  # the smallest on-screen text may never be drawn shorter than this; sets the smallest window
+# On-screen layout, in screen units (the window is 2 units tall; its width is 2 x aspect, never less than 2).
+TEXT_SCALE = 0.04  # hint and status text; the smallest text on screen (the legend's is a little larger)
+SCREEN_MARGIN = 0.03  # gap between anything and the window's edge, and between neighbouring items
+BUTTON_SCALE = 0.05
+BUTTON_PITCH = 0.11  # distance between one button and the next in a group
+BUTTON_GROUP_GAP = 0.05  # extra gap between groups: time | spirit tree | map layers
+BUTTON_PADDING = 0.6  # space left and right of the longest label, in button text units
+WINDOW_RESIZE_SETTLE_S = 0.2  # a too-small window is put right only after the person stops dragging
+WINDOW_RESIZE_TRIES = 3  # ...at most this many times in a row, so a window manager that refuses cannot cause a loop
 WINDOW_TITLE = "Spirit Guide"
 CAMERA_START = {"distance": 95.0, "heading": 215.0, "pitch": 28.0}  # km / degrees
 CAMERA_DISTANCE_LIMITS = (4.0, 220.0)  # km; nearer than 4 km needs the voxel view.
