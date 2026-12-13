@@ -1,0 +1,20 @@
+name: Check the display
+description: >
+  The game is drawn into an offscreen buffer (no window, no virtual display: this is Panda3D, not pygame),
+  which needs an OpenGL driver but no screen. Opens one buffer first; if the machine cannot, switches
+  Panda3D to its built-in software renderer (load-display p3tinydisplay) for every later step of the job
+  and says so in the log. Needs the game's requirements installed.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if python build_tools/check_display.py; then
+          echo "Default display works."
+        else
+          echo "Default display failed; switching Panda3D to its software renderer."
+          mkdir -p "$RUNNER_TEMP/prc"
+          echo "load-display p3tinydisplay" > "$RUNNER_TEMP/prc/Config.prc"
+          echo "PANDA_PRC_DIR=$RUNNER_TEMP/prc" >> "$GITHUB_ENV"
+          PANDA_PRC_DIR="$RUNNER_TEMP/prc" python build_tools/check_display.py
+        fi

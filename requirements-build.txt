@@ -1,0 +1,10 @@
+# Build-time tools for the packaged game, pinned so a build today and a build next year are the same.
+# The game's own libraries come from requirements.txt. Versions as Autobattler Helper's build tried them
+# (2026-12-11); on Windows pip also adds pefile and pywin32-ctypes, which PyInstaller asks for there.
+-r requirements.txt
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+altgraph==0.17.5
+macholib==1.16.4
+packaging==26.4
+setuptools==84.2.1

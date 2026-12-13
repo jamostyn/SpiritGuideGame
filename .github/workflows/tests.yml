@@ -1,0 +1,19 @@
+name: Tests
+
+# Runs for every push to the test branch dev-tests: the whole test suite (the tests that draw the game
+# offscreen included), then the packaged app is built and its own --self-test run, on Windows and an
+# Apple-chip Mac. Nothing is released: the built apps are only kept for 7 days with the run. All the steps
+# are package.yml's, the same ones a release runs. Made-up data only.
+on:
+  push:
+    branches: [dev-tests]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/package.yml
+    with:
+      full_tests: true
