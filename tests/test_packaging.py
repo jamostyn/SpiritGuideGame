@@ -313,3 +313,13 @@ def test_the_notice_says_who_owns_cg_where_it_stays_and_on_what_condition():
     text = read("notices/THIRD_PARTY_NOTICES.md")
     for needle in ("Nvidia", "unmodified", "Debian", "Windows", "Mac app"):
         assert needle in text, needle
+
+
+def test_the_shared_workflow_sets_no_permissions_so_a_release_can_attach_files():
+    """Catches: package.yml's own read-only permissions limiting the release run that calls it, so the files could not
+    be attached (the v0.1.0 run built and tested both apps, then failed there; only a tag run shows it)."""
+    assert not re.search(r"^permissions:", read(".github/workflows/package.yml"), re.M)
+    assert re.search(r"^permissions:\n  contents: read", read(".github/workflows/tests.yml"), re.M)
+    release = read(".github/workflows/release.yml")
+    assert re.search(r"^permissions:\n  contents: write", release, re.M)
+    assert re.search(r"build:\n(?:.*\n)*?    permissions:\n      contents: write", release)

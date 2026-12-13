@@ -17,8 +17,7 @@ on:
         type: boolean
         default: true
 
-permissions:
-  contents: read
+# No "permissions:" here on purpose: the caller's apply (tests.yml read-only, release.yml write).
 
 jobs:
   package:

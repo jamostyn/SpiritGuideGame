@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0] - 2026-12-13
+## [0.1.1] - 2026-12-13
 First release. Spirit Guide is a god-game: you are a spirit guiding a people on a volcanic island.
 - An island made from real science: a volcano, a fault cliff, rain that falls more on one side, rivers that
   follow the land, 15 kinds of country from reef to snow, drawn as a 3D map you can turn and zoom.
