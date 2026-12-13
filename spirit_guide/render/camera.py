@@ -5,6 +5,7 @@ import math
 from direct.showbase.DirectObject import DirectObject
 
 from .. import config as cfg
+from .shortcuts import hold_key
 
 ROTATE_DEG_PER_SCREEN = 180.0  # Dragging across the whole window turns half a circle.
 ZOOM_STEP = 0.9  # Each scroll notch moves 10% closer or further.
@@ -72,8 +73,7 @@ class OrbitCamera(DirectObject):
         self.accept("=", self.state.zoom, [1])
         self.accept("-", self.state.zoom, [-1])
         for key in self.PAN_KEYS:
-            self.accept(key, self.held_keys.add, [key])
-            self.accept(key + "-up", self.held_keys.discard, [key])
+            hold_key(self, key, self.held_keys)
         self.base.taskMgr.add(self._update, "orbit-camera")
         self.apply()
 

@@ -7,11 +7,13 @@ import pytest
 from spirit_guide import config as cfg
 from spirit_guide.biomes import BIOMES
 from spirit_guide.render import layout
-from spirit_guide.render.app import FOOD_HINT, HINT, PLACING_HINT, SEA_HINT
+from spirit_guide.render.shortcuts import NAV_LABELS
+from spirit_guide.render.app import FOOD_HINT, PLACING_HINT, SEA_HINT, hints
 
 # Window shapes (width / height): the smallest square, 4:3, the default, wide, very wide, and tall (width stays 2 units).
 ASPECTS = (1.0, 4 / 3, 1280 / 800, 2.0, 3.0, 0.75)
-HINTS = (*HINT.values(), FOOD_HINT + HINT["map"], PLACING_HINT, SEA_HINT)
+HINT = hints("darwin")  # the Mac and Windows shortcut words differ in length; both must fit
+HINTS = (*HINT.values(), *hints("win32").values(), FOOD_HINT + HINT["map"], FOOD_HINT + hints("win32")["map"], PLACING_HINT, SEA_HINT)
 # The longest status line the game can write: longest season name, big numbers, a far band.
 STATUS = ("Year 12, day 365 (wet season)  [paused]    Within 300 m of the tree: 9999 herbivores (fed 100%)    "
           "Band of 50: travelling 12.3 km NW of the tree, fed 100%")
@@ -29,6 +31,7 @@ def everything(aspect, hint):
     """Every item on the screen as (name, rectangle), for one hint text."""
     p = layout.plan(aspect)
     items = [("legend", p.legend), ("hint", layout.hint_rect(aspect, hint)[0]), ("status", layout.status_rect(aspect, STATUS)[0])]
+    items += [(f"nav {label}", rect) for label, rect in zip(NAV_LABELS, p.nav)]
     items += [(f"button {label}", rect) for (label, _), rect in zip(layout.BUTTONS, p.buttons)]
     return p, items
 
@@ -97,3 +100,28 @@ def test_a_window_that_refuses_to_grow_is_asked_only_a_few_times():
     assert len(requests) == cfg.WINDOW_RESIZE_TRIES
     side = layout.min_window_px()
     assert (requests[0].getXSize(), requests[0].getYSize()) == (side, 900)  # only the short side grows
+
+
+def test_back_and_forward_sit_top_left_above_the_legend_and_left_of_the_status():
+    """Catches: the new buttons landing anywhere but the top-left corner, or the legend/status not making room for them."""
+    for aspect in ASPECTS:
+        p = layout.plan(aspect)
+        back, forward = p.nav
+        assert back[0] < forward[0] and back[3] == forward[3] == p.height - cfg.SCREEN_MARGIN  # in order, one row, in the corner
+        assert p.legend[3] <= back[1] and p.status_x >= forward[2]
+        assert layout.text_width("Forward", cfg.BUTTON_SCALE) <= 2 * layout.nav_half_width() - cfg.BUTTON_PADDING * cfg.BUTTON_SCALE
+
+
+def test_every_hint_names_the_shortcuts_on_each_platform():
+    """Catches: the tree view (no buttons) not telling the person how to go Back."""
+    for platform, words in (("darwin", "Cmd+["), ("win32", "Alt+Left")):
+        for view_hint in hints(platform).values():
+            assert words in view_hint
+
+
+def test_shortcut_events_are_the_modifier_names_panda3d_uses():
+    """Catches: shortcut names Panda3D never throws (Cmd is 'meta', Alt is 'alt')."""
+    from spirit_guide.render.shortcuts import nav_events
+
+    assert nav_events("darwin") == ("meta-[", "meta-]")
+    assert nav_events("win32") == ("alt-arrow_left", "alt-arrow_right")

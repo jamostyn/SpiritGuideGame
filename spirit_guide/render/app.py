@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from direct.gui.DirectGui import DirectButton
+from direct.gui.DirectGui import DGG, DirectButton
 from direct.gui.OnscreenText import OnscreenText
 from direct.showbase.ShowBase import ShowBase
 from panda3d.core import AmbientLight, CardMaker, Fog, GraphicsPipeSelection, LineSegs, TextNode, loadPrcFileData
@@ -13,7 +13,8 @@ from panda3d.core import AmbientLight, CardMaker, Fog, GraphicsPipeSelection, Li
 from .. import config as cfg
 from .. import voxels
 from ..biomes import BIOME_ID, BIOMES
-from . import layout, textures
+from ..history import History
+from . import layout, shortcuts, textures
 from ..local_plants import cleared_around
 from ..camp import clearing_radius_m, tent_count
 from .band_marker import build_band_marker
@@ -36,10 +37,17 @@ SKY_LIGHT_STRENGTH = 0.52  # Fill light so shaded slopes and cliffs are not blac
 MAP_VIEW, TREE_VIEW = "map", "tree"
 VIEWS = (MAP_VIEW, TREE_VIEW)
 NATURAL, BIOMES_MODE, FOOD_MODE = "natural", "biomes", "food"  # what the island map is coloured by
-HINT = {
-    MAP_VIEW: "Drag: rotate   Scroll: zoom   Arrows: move   Esc: quit",
-    TREE_VIEW: "Mouse: look around   Space: pause   1 2 3: speed   T or Esc: back to the island map",
-}
+
+def hints(platform=None):
+    """The hint line for each view; both name the Back / Forward shortcuts (in the tree view the buttons are hidden)."""
+    nav = shortcuts.nav_hint(platform)
+    return {
+        MAP_VIEW: f"Drag: rotate   Scroll: zoom   Arrows: move   {nav}   Esc: quit",
+        TREE_VIEW: f"Mouse: look around   Space: pause   1 2 3: speed   {nav}   T or Esc: back to the island map",
+    }
+
+
+HINT = hints()
 FOOD_HINT = "Food: brown = eaten out, green = plenty.  Ring = the band's range.   "
 FOOD_REDRAW_DAYS = 5  # how often the food picture is brought up to date while it is showing
 FOOD_FULL_PERCENTILE = 95  # 'plenty' on the food picture is what the richest twentieth of the land holds when untouched
@@ -151,8 +159,18 @@ class IslandApp(ShowBase):
 
         self.rivers_on = False
         self.view = None
+        self._navigating = False  # True while Back / Forward put a place on screen, so that is not recorded as a new step
+        self.history = None  # started once the first place is on screen
+        self.nav_buttons = [
+            self._build_nav_button(label, self.go_back if index == 0 else self.go_forward, index)
+            for index, label in enumerate(shortcuts.NAV_LABELS)
+        ]
+        for event, action in zip(shortcuts.nav_events(), (self.go_back, self.go_forward)):
+            self.accept(event, action)  # the app's own keys: they work in the tree view too, where the mouse is locked and buttons are hidden
         self.set_map_mode(NATURAL)
         self.set_view(MAP_VIEW)
+        self.history = History(self.place())
+        self._show_nav_buttons()
         self._show_band()
         self.accept("escape", self.step_back)
         self.taskMgr.add(self._tick, "world-tick")
@@ -218,14 +236,86 @@ class IslandApp(ShowBase):
             self.accept(key, action)
         return button
 
+    def _build_nav_button(self, label, action, index):
+        """Back or Forward, top left. Shown in both views' map only (the tree view hides every button; its keys still work)."""
+        x, z = layout.nav_position(index)
+        half = layout.nav_half_width() / cfg.BUTTON_SCALE
+        return DirectButton(
+            parent=self.a2dTopLeft, text=label, command=action, scale=cfg.BUTTON_SCALE,
+            pos=(x, 0, z), frameSize=(-half, half, -0.6, 1.1),
+            frameColor=(0, 0, 0, 0.55), text_fg=(1, 1, 1, 1), relief=1,
+        )
+
     def step_back(self):
-        """Esc: leave whatever is open, one layer at a time; from the plain map, quit."""
+        """Esc: leave whatever is open, one layer at a time; from the plain map, quit.
+
+        Leaving the tree view is the same move as Back whenever Back leads to that map.
+        """
         if self.placement.active:
             self.set_placing(False)
         elif self.view == TREE_VIEW:
-            self.set_view(MAP_VIEW)
+            to_map = (MAP_VIEW, self.map_mode, self.rivers_on)
+            if self.history.previous(self._exists) == to_map:
+                self.go_back()
+            else:
+                self.set_view(MAP_VIEW)
         else:
             self.userExit()
+
+    # --- Back and Forward: they only change what is shown, never the world, its clock or the tree's place ---
+
+    def place(self):
+        """Where the person is: the view, what the map is coloured by, and whether the rivers are lit.
+
+        Only what the view shows counts: the tree view draws no food colours and no river lines, so changing
+        those there is not a step (Back would seem to do nothing).
+        """
+        return self._look(self.view, self.map_mode, self.rivers_on)
+
+    @staticmethod
+    def _look(view, mode, rivers):
+        """The place a view shows with these settings."""
+        if view == TREE_VIEW:
+            return (TREE_VIEW, BIOMES_MODE if mode == BIOMES_MODE else NATURAL, False)
+        return (view, mode, rivers)
+
+    @staticmethod
+    def _exists(place):
+        view, mode, _ = place
+        return view in VIEWS and mode in (NATURAL, BIOMES_MODE, FOOD_MODE)
+
+    def _note_place(self):
+        """Record the place just reached as a step (unless it is Back / Forward doing the moving)."""
+        if self._navigating or self.history is None or self.view is None:
+            return
+        self.history.visit(self.place())
+        self._show_nav_buttons()
+
+    def go_back(self):
+        self._go(self.history.back(self._exists))
+
+    def go_forward(self):
+        self._go(self.history.forward(self._exists))
+
+    def _go(self, place):
+        if place is None:
+            return
+        view, mode, rivers = place
+        self._navigating = True
+        try:
+            if self._look(view, self.map_mode, self.rivers_on) != place:  # already looks like that (the tree view hides food and rivers): leave them alone
+                self.set_map_mode(mode)
+                self.set_rivers(rivers)
+            self.set_view(view)  # also ends Move-tree mode
+        finally:
+            self._navigating = False
+        self._show_nav_buttons()
+
+    def _show_nav_buttons(self):
+        """Grey a button when there is nowhere to go."""
+        for button, possible in zip(self.nav_buttons, (self.history.can_back(self._exists), self.history.can_forward(self._exists))):
+            button["state"] = DGG.NORMAL if possible else DGG.DISABLED
+            button["text_fg"] = (1, 1, 1, 1) if possible else (0.55, 0.55, 0.55, 1)
 
     def _show_patch(self, patch):
         """Swap in a voxel landscape: its blocks, its map pin and the tree's eye position."""
@@ -316,6 +406,7 @@ class IslandApp(ShowBase):
         if mode not in (NATURAL, BIOMES_MODE, FOOD_MODE):
             raise ValueError(f"unknown map mode '{mode}'")
         self.map_mode = mode
+        self._note_place()
         if mode == FOOD_MODE:
             self._refresh_food_picture()
         for terrain, view in ((self.terrain, MAP_VIEW), (self.tree_terrain, TREE_VIEW)):
@@ -466,6 +557,7 @@ class IslandApp(ShowBase):
     def set_rivers(self, on):
         """Show (True) or hide (False) the river highlight lines."""
         self.rivers_on = on
+        self._note_place()
         self._show_map_extras()
 
     def toggle_rivers(self):
@@ -498,8 +590,9 @@ class IslandApp(ShowBase):
                 node.show()
             else:
                 node.hide()
-        for button in self.map_buttons:
+        for button in self.map_buttons + self.nav_buttons:
             button.hide() if in_tree else button.show()
+        self._note_place()
         self._show_hint()
         self._show_map_extras()
 

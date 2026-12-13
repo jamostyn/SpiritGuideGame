@@ -365,6 +365,7 @@ def test_every_item_is_drawn_inside_the_window_and_apart_at_small_sizes(size):
         "    return (low[0], low[2], high[0], high[2])\n"
         "items = {'hint': app.hint, 'status': app.status, 'legend': app.legend}\n"
         "items.update({f'button{i}': b for i, b in enumerate(app.map_buttons)})\n"
+        "items.update({f'nav{i}': b for i, b in enumerate(app.nav_buttons)})\n"
         "rects = {name: rect(node) for name, node in items.items()}\n"
         "half_w, half_h = width / 2 + 1e-6, height / 2 + 1e-6\n"
         "for name, r in rects.items():\n"
@@ -376,5 +377,45 @@ def test_every_item_is_drawn_inside_the_window_and_apart_at_small_sizes(size):
         "print('ok')\n"
     )
     result = subprocess.run([sys.executable, "-c", script, str(size[0]), str(size[1])], capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stderr
+    assert "ok" in result.stdout
+
+
+def test_back_and_forward_only_change_the_view_and_agree_with_escape():
+    """Catches: Back/Forward touching the world, its clock, speed or the tree; Esc and Back leading to different places;
+    steps that change nothing on screen; Back leaving Move-tree mode on."""
+    script = (
+        "from spirit_guide.render.app import IslandApp, MAP_VIEW, TREE_VIEW, BIOMES_MODE, FOOD_MODE, NATURAL\n"
+        "from spirit_guide.voxels import build_tree_patch\n"
+        "from spirit_guide.simulation import Simulation\n"
+        "from spirit_guide.world import build_island\n"
+        "island = build_island()\n"
+        "sim = Simulation(island)\n"
+        "app = IslandApp(island, build_tree_patch(island), sim, offscreen=True)\n"
+        "def world():\n"
+        "    return (sim.day, sim.speed, sim.paused, app.patch.tree_x_m, app.patch.tree_y_m, sim.status())\n"
+        "start = world()\n"
+        "def greyed():\n"
+        "    return [b['state'] == 'disabled' for b in app.nav_buttons]\n"
+        "assert greyed() == [True, True]\n"
+        "app.toggle_overlay(); app.set_rivers(True); app.toggle_view()\n"
+        "assert app.place() == (TREE_VIEW, BIOMES_MODE, False) and greyed() == [False, True]\n"
+        "app.set_rivers(False); app.set_rivers(True)\n"  # invisible in the tree view: no steps
+        "app.go_back(); assert app.place() == (MAP_VIEW, BIOMES_MODE, True)\n"
+        "app.go_back(); assert app.place() == (MAP_VIEW, BIOMES_MODE, False)\n"
+        "app.go_forward(); app.go_forward(); assert app.place() == (TREE_VIEW, BIOMES_MODE, False) and greyed() == [False, True]\n"
+        "app.step_back(); escape_place = app.place()\n"  # Esc from the tree
+        "assert escape_place[0] == MAP_VIEW\n"
+        "app.toggle_view(); app.go_back()\n"  # the same move by Back
+        "assert app.place() == escape_place\n"
+        "app.toggle_food(); app.toggle_view(); app.toggle_food()\n"  # food in the tree looks like plain ground
+        "app.go_back(); assert app.view == MAP_VIEW and app.map_mode == FOOD_MODE\n"
+        "app.go_back(); app.go_back(); app.go_forward()\n"
+        "app.set_placing(True); assert app.placement.active\n"
+        "app.go_forward(); assert not app.placement.active\n"
+        "assert world() == start\n"
+        "print('ok')\n"
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     assert "ok" in result.stdout

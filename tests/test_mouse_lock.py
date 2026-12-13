@@ -104,3 +104,20 @@ def test_mouse_is_ignored_and_released_while_another_app_is_in_front(patch):
     view._on_window_event(window)
     assert window.requested[-1].getCursorHidden()
     assert view.last_pointer is None  # the jump while away is forgotten
+
+
+def test_a_held_key_is_let_go_however_the_release_is_named():
+    """Catches: a camera that keeps turning because the key was released while Alt or Cmd was down (release thrown with a modifier)."""
+    from direct.showbase.DirectObject import DirectObject
+    from direct.showbase.MessengerGlobal import messenger
+
+    from spirit_guide.render.shortcuts import hold_key
+
+    owner, held = DirectObject(), set()
+    hold_key(owner, "arrow_left", held)
+    for release in ("arrow_left-up", "alt-arrow_left-up", "meta-arrow_left-up"):
+        messenger.send("arrow_left")
+        assert held == {"arrow_left"}
+        messenger.send(release)
+        assert held == set()
+    owner.ignoreAll()

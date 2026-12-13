@@ -6,7 +6,7 @@ from panda3d.core import TextNode
 
 from ..biomes import BIOMES
 from .layout import LEGEND_ROW_HEIGHT as ROW_HEIGHT, LEGEND_SWATCH as SWATCH, LEGEND_TEXT_LEFT, LEGEND_TEXT_SCALE as TEXT_SCALE
-from .layout import LEGEND_WIDTH, legend_height  # the sizes live in layout.py, which also checks the legend against the rest of the screen
+from .layout import LEGEND_WIDTH, legend_drop, legend_height  # the sizes live in layout.py, which also checks the legend against the rest of the screen
 from .. import config as cfg
 
 
@@ -17,7 +17,7 @@ def build_legend(base):
         parent=base.a2dTopLeft,
         frameColor=(0, 0, 0, 0.55),
         frameSize=(0, LEGEND_WIDTH, -height, 0),
-        pos=(cfg.SCREEN_MARGIN, 0, -cfg.SCREEN_MARGIN),
+        pos=(cfg.SCREEN_MARGIN, 0, -legend_drop()),
     )
     for row, biome in enumerate(BIOMES):
         z = -ROW_HEIGHT * (row + 0.8)

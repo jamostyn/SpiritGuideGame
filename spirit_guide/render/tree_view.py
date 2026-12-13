@@ -5,6 +5,7 @@ from panda3d.core import WindowProperties
 
 from .. import config as cfg
 from .camera import clamp
+from .shortcuts import hold_key
 
 LOOK_DEG_PER_PIXEL = 0.12  # Mouse sensitivity: ~1,500 pixels of travel for half a turn.
 KEY_TURN_DEG_PER_S = 70.0  # Arrow keys.
@@ -54,8 +55,7 @@ class TreeView(DirectObject):
         self.base.camLens.setFov(FOV_DEG)
         self.base.camLens.setNearFar(*NEAR_FAR_KM)
         for key in self.TURN_KEYS:
-            self.accept(key, self.held_keys.add, [key])
-            self.accept(key + "-up", self.held_keys.discard, [key])
+            hold_key(self, key, self.held_keys)
         self.accept("window-event", self._on_window_event)
         self._lock_mouse(True)
         self.base.taskMgr.add(self._update, "tree-view")

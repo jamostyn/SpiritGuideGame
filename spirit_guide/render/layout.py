@@ -13,6 +13,7 @@ from panda3d.core import TextNode
 
 from .. import config as cfg
 from ..biomes import BIOMES
+from .shortcuts import NAV_LABELS
 
 # The words on the buttons: (label, group). Groups: 0 time, 1 spirit tree, 2 map layers. Bottom row first.
 BUTTONS = (
@@ -93,6 +94,27 @@ def button_frame(row):
     return (x - half, z - 0.6 * cfg.BUTTON_SCALE, x + half, z + 1.1 * cfg.BUTTON_SCALE)
 
 
+def nav_half_width():
+    """Half the width of the Back and Forward buttons (top left): room for the longer word plus padding."""
+    return max(text_width(label, cfg.BUTTON_SCALE) for label in NAV_LABELS) / 2 + cfg.BUTTON_PADDING * cfg.BUTTON_SCALE
+
+
+def nav_height():
+    """The height of the Back / Forward row (the button frame is -0.6 to 1.1 text units tall)."""
+    return 1.7 * cfg.BUTTON_SCALE
+
+
+def nav_position(index):
+    """(x, z) of the text baseline and centre of nav button `index` (0 Back, 1 Forward), measured from the window's TOP-left corner (z is negative)."""
+    half, margin = nav_half_width(), cfg.SCREEN_MARGIN
+    return margin + half + index * (2 * half + margin), -margin - 1.1 * cfg.BUTTON_SCALE
+
+
+def legend_drop():
+    """How far below the window's top the legend starts: under the Back / Forward row."""
+    return cfg.SCREEN_MARGIN + nav_height() + cfg.SCREEN_MARGIN
+
+
 def legend_height():
     return LEGEND_ROW_HEIGHT * (len(BIOMES) + 0.6)
 
@@ -102,6 +124,7 @@ class Plan:
     width: float
     height: float
     legend: tuple
+    nav: tuple  # Back, Forward (top left)
     buttons: tuple  # one rectangle per row of BUTTONS
     hint_x: float
     hint_wrap: float
@@ -117,11 +140,16 @@ def plan(aspect):
     for row in range(len(BUTTONS)):
         left, bottom, right, top = button_frame(row)
         buttons.append((width + left, bottom, width + right, top))
-    legend = (margin, height - margin - legend_height(), margin + LEGEND_WIDTH, height - margin)
+    drop = legend_drop()
+    legend = (margin, height - drop - legend_height(), margin + LEGEND_WIDTH, height - drop)
+    nav = []
+    for index in range(len(NAV_LABELS)):
+        x, z = nav_position(index)
+        nav.append((x - nav_half_width(), height + z - 0.6 * cfg.BUTTON_SCALE, x + nav_half_width(), height + z + 1.1 * cfg.BUTTON_SCALE))
     buttons_left = min(button[0] for button in buttons)
     hint_x = margin + 0.01
-    status_x = legend[2] + margin  # right of the legend, so the two never meet
-    return Plan(width, height, legend, tuple(buttons), hint_x, buttons_left - margin - hint_x, status_x, width - margin - status_x)
+    status_x = max(legend[2], nav[-1][2]) + margin  # right of the legend and the Back / Forward buttons, so they never meet
+    return Plan(width, height, legend, tuple(nav), tuple(buttons), hint_x, buttons_left - margin - hint_x, status_x, width - margin - status_x)
 
 
 def hint_rect(aspect, text):
