@@ -254,7 +254,11 @@ def test_sun_is_in_the_sky_and_a_passing_season_redraws_the_plants(tmp_path):
         "from spirit_guide.world import build_island\n"
         "island = build_island()\n"
         "world = Simulation(island)\n"
-        "app = IslandApp(island, build_tree_patch(island, None, np.random.default_rng(1), world.plant_life), world, offscreen=True)\n"
+        "patch = build_tree_patch(island, None, np.random.default_rng(1), world.plant_life)\n"
+        # As the game opens. Left on the bare summit the band walks off to a random place, now and then beside the tree:
+        # a camp coming into view rightly redraws the plants at once, whatever the day.
+        "world.place_band_beside_tree(patch)\n"
+        "app = IslandApp(island, patch, world, offscreen=True)\n"
         "print('sun hidden on map', app.sun.disc.isHidden())\n"
         "app.set_view('tree')\n"
         "toward, look = app.sun.toward_sun, app.cameras['tree'].state\n"
@@ -264,9 +268,11 @@ def test_sun_is_in_the_sky_and_a_passing_season_redraws_the_plants(tmp_path):
         "may = toward.copy()\n"
         "before = app.plants_node\n"
         "app._show_world(app._run_world(3, app.patch))\n"
-        "print('redrawn after 3 days', app.plants_node is not before)\n"
-        "app._show_world(app._run_world(150, app.patch))\n"
-        "print('redrawn after a season', app.plants_node is not before, 'plant nodes', len(app.voxels.findAllMatches('**/plants')))\n"
+        "print('camp still there', app.camp is not None, '| redrawn after 3 days', app.plants_node is not before, '| day', world.day, world.band_text())\n"
+        "app._show_world(app._run_world(17, app.patch))\n"  # day 20: the camp is still there, so only the passing days can redraw
+        "print('camp still there', app.camp is not None, '| redrawn by day 20', app.plants_node is not before)\n"
+        "app._show_world(app._run_world(133, app.patch))\n"
+        "print('after a season: plant nodes', len(app.voxels.findAllMatches('**/plants')))\n"
         "print('status', app.status.getText()[:32])\n"
         "print('sun moved south', bool(app.sun.toward_sun[1] < may[1] - 0.2))\n"
         "print('moved tree', app.place_tree(300.0, 900.0), len(app.voxels.findAllMatches('**/plants')))\n"
@@ -274,8 +280,9 @@ def test_sun_is_in_the_sky_and_a_passing_season_redraws_the_plants(tmp_path):
     target = tmp_path / "sun.png"
     out = run_python(script, target, limit=180)
     assert "sun hidden on map True" in out
-    assert "redrawn after 3 days False" in out  # plants are redrawn every tenth day, not daily
-    assert "redrawn after a season True plant nodes 1" in out
+    assert "camp still there True | redrawn after 3 days False" in out  # plants are redrawn every tenth day, not daily
+    assert "camp still there True | redrawn by day 20 True" in out
+    assert "after a season: plant nodes 1" in out
     assert "status Year 1, day 274 (wet season)" in out
     assert "sun moved south True" in out  # May to late September: the mid-morning sun swings south
     assert "moved tree True 1" in out
