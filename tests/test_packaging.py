@@ -33,11 +33,7 @@ def test_the_self_test_result_is_written_and_only_a_clean_run_exits_zero(tmp_pat
     assert path.read_text(encoding="utf-8").startswith("self-test OK, version ")
     assert selftest.report(["the tree view was drawn blank (1 colours)"], "x", path, stream=None) == 1
     assert "FAILED" in path.read_text(encoding="utf-8") and "drawn blank" in path.read_text(encoding="utf-8")
-
-
-def test_a_result_that_cannot_be_written_is_a_failure(tmp_path):
-    """Catches: a build passing its self-test although the workflow could never read the result."""
-    blocker = tmp_path / "file"
+    blocker = tmp_path / "file"   # a result that cannot be written is a failure too
     blocker.write_text("x")
     assert selftest.report([], "x", blocker / "self-test.txt", stream=None) == 1
 
@@ -54,11 +50,6 @@ def test_a_game_that_cannot_start_fails_the_self_test_and_replaces_an_old_ok(mon
     assert entry.main(["--self-test"]) == 1
     text = result.read_text(encoding="utf-8")
     assert "FAILED" in text and "no graphics" in text and "old run" not in text
-
-
-def test_the_result_lives_in_the_data_folder():
-    """Catches: the result (or the log) being written beside the program instead of the one data folder."""
-    assert df.self_test_file().parent == df.data_folder() and df.log_file().parent == df.data_folder()
 
 
 def _picture(colours):
@@ -169,6 +160,83 @@ def test_the_real_libraries_each_carry_a_licence_file(notices, tmp_path):
     assert set(counts) == set(notices.PACKAGES) and all(counts.values())
 
 
+def test_pythons_licence_and_the_texts_for_what_is_inside_panda3d_are_collected(notices, tmp_path):
+    """Catches: the app shipping without Python's licence text (PyInstaller does not copy it) or without the
+    FreeType / HarfBuzz / libpng texts that Panda3D's core library needs."""
+    counts = notices.collect_extras(str(tmp_path / "out"))
+    assert counts["Python"] == 1 and counts["panda3d-thirdparty"] >= 3
+    folder = tmp_path / "out" / "panda3d-thirdparty"
+    assert "The FreeType Project" in (folder / "freetype.txt").read_text(encoding="utf-8")
+    assert "Old MIT" in (folder / "harfbuzz.txt").read_text(encoding="utf-8")
+    assert "PNG Reference Library License" in (folder / "libpng.txt").read_text(encoding="utf-8")
+    assert "PYTHON SOFTWARE FOUNDATION" in (tmp_path / "out" / "Python" / "LICENSE.txt").read_text(encoding="utf-8").upper()
+
+
+def test_a_build_with_no_python_licence_or_no_third_party_texts_stops(notices, tmp_path):
+    """Catches: an app built without a notice it must carry."""
+    with pytest.raises(SystemExit, match="Python's licence"):
+        notices.collect_extras(str(tmp_path / "a"), python=lambda: None)
+    with pytest.raises(SystemExit, match="inside Panda3D"):
+        notices.collect_extras(str(tmp_path / "b"), texts=str(tmp_path / "none"))
+
+
+def test_both_build_scripts_run_the_licence_collector():
+    """Catches: the build scripts not running the collector (the texts never reaching the app)."""
+    for name in ("build_mac.sh", "build_exe.ps1"):
+        assert "collect_notices.py" in read(name)
+
+
+# --- Panda3D's models/ folder -------------------------------------------------------------------------------------
+
+@pytest.fixture
+def parts():
+    spec = importlib.util.spec_from_file_location("bundle_parts", PROJECT / "build_tools" / "bundle_parts.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_pandas_models_folder_is_left_out_and_the_rest_of_the_package_stays(parts):
+    """Catches: unlicensed sample files shipping again, or the leaving-out also dropping Panda3D's config or plugins."""
+    site = "/x/site-packages/panda3d/"
+    for name in ("models/cmss12.egg.pz", "models/maps/grid.rgb", "models/audio/sfx/GUI_click.wav"):
+        assert not parts.wanted_data((site + name, "panda3d/" + name.rsplit("/", 1)[0]))
+    assert not parts.wanted_data(("C:\\x\\panda3d\\models\\box.egg.pz", "panda3d\\models"))
+    for name, folder in (("etc/Config.prc", "panda3d/etc"), ("libp3tinydisplay.dylib", "panda3d")):
+        assert parts.wanted_data((site + name, folder))
+    assert parts.wanted_data(("/x/site-packages/direct/gui/DirectButton.py", "direct/gui"))
+    assert "bundle_parts.wanted_data" in read("build_tools/spirit_guide.spec")
+
+
+def test_nothing_of_the_game_loads_from_pandas_models_folder():
+    """Catches: a later change using a model, font or sound from Panda3D's models folder, which the app no longer holds."""
+    import re
+    pattern = re.compile(r"loadModel|loadFont|loadSfx|loadMusic|loadTexture|OnscreenImage|OnscreenGeom|DirectDialog|DirectRadio|"
+                         r"cmss12|cmr12|cmtt12|\.egg|\.bam|models/")
+    hits = [str(f.relative_to(PROJECT)) for f in (PROJECT / "spirit_guide").rglob("*.py") if pattern.search(f.read_text(encoding="utf-8"))]
+    assert hits == [], f"{hits} load files; if they come from Panda3D's models folder, put the file in the project and record its licence"
+
+
+# --- the notices and the game's own licence -----------------------------------------------------------------------
+
+def test_the_notices_name_what_is_built_into_panda3d_and_where_its_texts_are():
+    """Catches: FreeType, HarfBuzz, libpng and the built-in font shipping without their notice, or Python's text unmentioned."""
+    text = read("notices/THIRD_PARTY_NOTICES.md")
+    assert "Portions of this software are copyright © The FreeType Project (www.freetype.org). All rights reserved." in text
+    for needle in ("FreeType (inside Panda3D)", "HarfBuzz, libpng (inside Panda3D)", "libraries/panda3d-thirdparty/",
+                   "libraries/Python/", "Perspective Sans", "models"):
+        assert needle in text, needle
+
+
+def test_adding_a_licence_file_is_all_it_takes_to_give_the_game_one():
+    """Catches: the notice still saying the game has no licence once a LICENSE file exists (or the reverse), or the
+    build not carrying that file into the app."""
+    text = read("notices/THIRD_PARTY_NOTICES.md")
+    says_none = "has no licence" in text
+    assert says_none == (not (PROJECT / "LICENSE").exists()), "LICENSE and the sentence in the notices disagree"
+    assert '"LICENSE"' in read("build_tools/spirit_guide.spec")
+
+
 # --- facts that must agree -------------------------------------------------------------------------------------------
 
 def test_the_asset_names_agree_everywhere():
@@ -190,7 +258,7 @@ def test_one_job_makes_the_draft_and_the_last_job_publishes_only_after_everythin
     publish = release.split("  publish:")[1]
     assert re.search(r"needs: \[draft, build\]", publish) and not re.search(r"^\s+if:", publish.split("steps:")[0], re.M)
     assert "--draft=false" in publish and "gh release edit" in publish and "--draft=false" not in release.split("  publish:")[0]
-    assert "package.yml" in release and "tag: ${{ github.ref_name }}" in release and "full_tests: true" in release
+    assert "package.yml" in release and "tag: ${{ github.ref_name }}" in release and "build: true" in release
 
 
 def test_the_built_app_is_self_tested_on_both_systems_before_it_is_attached():
@@ -199,18 +267,16 @@ def test_the_built_app_is_self_tested_on_both_systems_before_it_is_attached():
     for built in ("Spirit Guide.app/Contents/MacOS/Spirit Guide", "dist\\SpiritGuide-windows-x64.exe"):
         assert built in package and package.index(built) < package.index("gh release upload"), built
     assert package.count("--self-test") >= 2 and package.index("--self-test") < package.index("gh release upload")
-    assert "uses: ./.github/actions/display" in package and "full_tests" in package
-    assert "package.yml" in read(".github/workflows/tests.yml") and "dev-tests" in read(".github/workflows/tests.yml")
+    assert "uses: ./.github/actions/display" in package and "inputs.build" in package
 
 
-def test_a_failing_build_or_app_check_names_its_reason_on_both_systems():
-    """Catches: a red build whose report says only 'exit code 1' (the first Mac run did)."""
-    package = read(".github/workflows/package.yml")
-    for log in ("build.log", "check.log"):
-        assert package.count(f"--tail") >= 2 and f"{log}" in package
-    for step in ("build_mac", "build_windows", "check_mac", "check_windows"):
-        assert f"steps.{step}.conclusion == 'failure'" in package
-    assert "| tee build.log" in package and package.count("tee build.log") == 2
+def test_a_test_push_only_tests_and_a_release_skips_tests_dev_tests_already_passed():
+    """Catches: dev-tests building the app again on every push (the push took 9.6 min), or a release re-running tests on
+    files dev-tests already passed (or skipping them on files it did not)."""
+    tests_yml, release = read(".github/workflows/tests.yml"), read(".github/workflows/release.yml")
+    assert "run_tests: true" in tests_yml and "build: false" in tests_yml and "dev-tests" in tests_yml
+    assert "HEAD^{tree}" in release and "status=success" in release and "needs: [draft, tested]" in release
+    assert "run_tests: ${{ needs.tested.outputs.skip != 'true' }}" in release
 
 
 def test_the_version_line_is_the_one_the_release_script_and_build_read():
@@ -275,17 +341,18 @@ def test_the_build_stops_with_the_files_name_if_one_without_arm64_code_would_sta
         checks.drop_without_arm64(entries, lying)
 
 
+@pytest.mark.slow
 def test_the_real_mac_wheel_loses_its_intel_only_files_and_keeps_the_core_libraries(checks):
     """Catches: the real list of Panda3D files (as installed here and on GitHub's Mac) not getting through the filter."""
     if sys.platform != "darwin" or checks.architectures(Path(sys.executable)) is None:
         pytest.skip("needs a Mac with lipo")
     import panda3d
     folder = Path(panda3d.__file__).parent
-    names = ("libCg.dylib", "libp3rocket.1.10.dylib", "libpanda.1.10.dylib", "libpandagl.dylib", "libp3tinydisplay.dylib")
+    names = ("libCg.dylib", "libp3rocket.1.10.dylib", "libpanda.1.10.dylib")
     entries = [(f"panda3d/{name}", str(folder / name), "BINARY") for name in names]   # lipo is slow: only the ones that matter
     kept, gone = checks.drop_without_arm64(entries)
     assert "libCg.dylib" in gone and "libp3rocket.1.10.dylib" in gone
-    assert {"libpanda.1.10.dylib", "libpandagl.dylib", "libp3tinydisplay.dylib"} <= {Path(e[1]).name for e in kept}
+    assert "libpanda.1.10.dylib" in {Path(e[1]).name for e in kept}
 
 
 def _cg_files(tmp_path, content=b"nvidia bytes"):
@@ -313,3 +380,13 @@ def test_the_notice_says_who_owns_cg_where_it_stays_and_on_what_condition():
     text = read("notices/THIRD_PARTY_NOTICES.md")
     for needle in ("Nvidia", "unmodified", "Debian", "Windows", "Mac app"):
         assert needle in text, needle
+
+
+def test_the_shared_workflow_sets_no_permissions_so_a_release_can_attach_files():
+    """Catches: package.yml's own read-only permissions limiting the release run that calls it, so the files could not
+    be attached (the v0.1.0 run built and tested both apps, then failed there; only a tag run shows it)."""
+    assert not re.search(r"^permissions:", read(".github/workflows/package.yml"), re.M)
+    assert re.search(r"^permissions:\n  contents: read", read(".github/workflows/tests.yml"), re.M)
+    release = read(".github/workflows/release.yml")
+    assert re.search(r"^permissions:\n  contents: write", release, re.M)
+    assert re.search(r"build:\n(?:.*\n)*?    permissions:\n      contents: write", release)

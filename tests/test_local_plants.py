@@ -54,6 +54,7 @@ def test_trees_stay_while_the_patch_lives_and_are_new_after_a_move(island):
     assert np.array_equal(first.grass_height_m, replanted.grass_height_m)  # amounts belong to the island, not the visit
 
 
+@pytest.mark.slow
 def test_forest_and_savanna_look_different(island):
     """Catches: the same trees everywhere regardless of biome."""
     forest, savanna = place_in(island, "rainforest").plants, place_in(island, "savanna").plants
@@ -106,6 +107,7 @@ def test_trees_grow_fast_when_young_and_level_off():
     assert height[3] > 19.8 and height[4] <= 20.0
 
 
+@pytest.mark.slow
 def test_a_stand_holds_trees_of_every_age(island):
     """Catches: every tree the same age, or tree ages unrelated to the age of the stand."""
     from spirit_guide.simulation import Simulation

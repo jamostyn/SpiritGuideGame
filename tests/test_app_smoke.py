@@ -439,3 +439,16 @@ def test_the_self_test_of_the_real_game_draws_both_views_and_passes():
     result.unlink(missing_ok=True)
     run_python("import sys\nfrom spirit_guide.__main__ import main\nsys.exit(main())\n", "--self-test", limit=150)
     assert result.read_text(encoding="utf-8").startswith("self-test OK"), result.read_text(encoding="utf-8")
+
+
+def test_the_self_test_passes_with_no_model_folder_at_all():
+    """Catches: the game needing something from Panda3D's models folder, which the packaged app leaves out
+    (build_tools/bundle_parts.py): both views are drawn with the model path emptied."""
+    from spirit_guide import data_folder
+    result = data_folder.self_test_file()
+    result.unlink(missing_ok=True)
+    code = ("import sys\nfrom panda3d.core import getModelPath\ngetModelPath().clear()\n"
+            "assert not getModelPath().findFile('cmss12.egg.pz')\n"
+            "from spirit_guide.__main__ import main\nsys.exit(main())\n")
+    run_python(code, "--self-test", limit=150)
+    assert result.read_text(encoding="utf-8").startswith("self-test OK"), result.read_text(encoding="utf-8")

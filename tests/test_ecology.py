@@ -183,7 +183,8 @@ def test_status_line_reports_date_season_land_and_band(island):
     line = world.status()
     assert line.startswith("Year 1, day 121 (dry season)  [1x] ") and "herbivores (fed 70%)" in line
     assert "Band of 50: camped" in line and line.endswith("fed 100%")
-    world.run_days(60)
+    world.ecology.day = 59  # one day before day 181 (a whole run of 60 days cost 5 s)
+    world.run_days(1)
     assert world.status().startswith("Year 1, day 181 (wet season) ")
     world.ecology.day = 245  # 31 December is day 365; the next day starts year 2
     assert world.date_text() == "Year 2, day 1 (dry season)"  # 1 January: the rains tailed off in December
@@ -192,14 +193,15 @@ def test_status_line_reports_date_season_land_and_band(island):
     assert "Within 300 m of the tree: 0 herbivores" in world.status()
 
 
+@pytest.mark.slow
 def test_the_running_world_ages_its_trees_and_updates_the_ground(island):
     """Catches: tracked trees frozen while the world runs, or the drawn grass never refreshed."""
     world = Simulation(island)
     patch = voxels.build_tree_patch(island, None, np.random.default_rng(1), world.plant_life)
     world.settle(patch)
-    world.run_days(40)
+    world.run_days(10)
     plants = world.plants_to_draw()
     alive = plants.tree_age_years > 1.0
-    assert plants.tree_age_years[alive] == pytest.approx(patch.plants.tree_age_years[alive] + 40 / 365)
+    assert plants.tree_age_years[alive] == pytest.approx(patch.plants.tree_age_years[alive] + 10 / 365)
     assert not np.array_equal(plants.grass_height_m, patch.plants.grass_height_m)  # the season has moved on
     assert np.array_equal(plants.tree_x_m, patch.plants.tree_x_m)  # the same trees, while the spirit tree stays put

@@ -5,7 +5,7 @@
 # The game needs Panda3D's display plugins (the OpenGL one and the software one that GitHub's machines
 # fall back to) and its config files; PyInstaller cannot see plugins that are loaded by name, so the
 # whole panda3d package is collected here and then the parts the game never uses are left out: audio,
-# video and model-file readers, physics, vision and the Cg shader tools. That keeps the app smaller and
+# video and model-file readers, physics, vision and the Cg shader tools, and Panda3D's models/ folder (samples, old fonts, GUI sounds; build_tools/bundle_parts.py). That keeps the app smaller and
 # keeps those libraries (some under licences with extra conditions) out of what is given away.
 # A left-out file that a kept one is linked to (the Windows Cg runtime) is added back by PyInstaller itself; on
 # the Mac the Intel-only files it would add back (Cg, Rocket) are taken out again, see build_tools/binaries_check.py. If a part left out turns out to be needed, the built app's --self-test fails and says so.
@@ -25,6 +25,9 @@ if not os.path.isdir(os.path.join(NOTICES, "libraries")):
 with open(os.path.join(ROOT, "spirit_guide", "__init__.py"), encoding="utf-8") as f:
     VERSION = re.search(r'^__version__ = "(.+)"', f.read(), re.M).group(1)
 
+# The game's own licence, once there is one: a file named LICENSE in the project folder goes in beside the notices.
+own_licence = [(os.path.join(ROOT, "LICENSE"), "notices")] if os.path.isfile(os.path.join(ROOT, "LICENSE")) else []
+
 # File-name starts (lower case) of what the game never uses. PyInstaller adds back anything a kept file
 # really links to, so a name listed here that is needed is not lost silently: the self-test would say.
 LEFT_OUT = (
@@ -39,22 +42,24 @@ def wanted(entry):
     return not os.path.basename(entry[0]).lower().startswith(LEFT_OUT)
 
 
+sys.path.insert(0, SPECPATH)
+import bundle_parts
+
 datas, binaries, hiddenimports = [], [], []
 for package in ("panda3d", "direct"):
     more_datas, more_binaries, more_imports = collect_all(package)
-    datas += more_datas
+    datas += [d for d in more_datas if bundle_parts.wanted_data(d)]
     binaries += [b for b in more_binaries if wanted(b)]
     hiddenimports += more_imports
 
 analysis = Analysis(
     [os.path.join(ROOT, "run.py")],
     pathex=[ROOT],
-    datas=datas + [(NOTICES, "notices")],
+    datas=datas + [(NOTICES, "notices")] + own_licence,
     binaries=binaries,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "pytest", "_pytest", "pip", "setuptools", "pkg_resources"],
 )
-sys.path.insert(0, SPECPATH)
 import binaries_check
 
 if sys.platform == "darwin":    # Panda3D's Mac wheel has Intel-only files; the arm64 app neither can nor does use them

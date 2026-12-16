@@ -87,6 +87,7 @@ def test_fresh_ground_is_full_rich_and_on_land():
     assert not roaming.fresh_ground(thin, thin_typical, NEED).any()
 
 
+@pytest.mark.slow
 def test_new_ground_is_picked_at_random_from_the_good_places(land):
     """Catches: always heading for the same spot, or for a spot that is not actually fresh."""
     world, band = fresh(land), people.found_band()

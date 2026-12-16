@@ -10,11 +10,15 @@ import importlib.metadata as metadata
 import os
 import shutil
 import sys
+import sysconfig
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIBRARIES = os.path.join(ROOT, "notices", "libraries")
 PACKAGES = ("panda3d", "numpy", "scipy")
 NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE")
+# Texts of the libraries built into Panda3D's core library, kept in the project (each file says where it came from).
+THIRD_PARTY = os.path.join(ROOT, "build_tools", "third_party_texts")
+THIRD_PARTY_FOLDER = "panda3d-thirdparty"
 
 
 def is_licence(parts) -> bool:
@@ -44,8 +48,36 @@ def collect(packages=PACKAGES, into=LIBRARIES, distribution=metadata.distributio
     return counts
 
 
+def python_text():
+    """Python's own licence file: in the library folder, or in the install folder (Windows). None if neither has it."""
+    for folder in (sysconfig.get_paths()["stdlib"], sys.base_prefix):
+        path = os.path.join(folder, "LICENSE.txt")
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def collect_extras(into=LIBRARIES, python=python_text, texts=THIRD_PARTY) -> dict:
+    """Python's licence and the texts for what is built into Panda3D, copied beside the packages' own.
+    -> {name: number of files}. Raises SystemExit when one is missing (an app without the notice is not built)."""
+    source = python()
+    if not source:
+        raise SystemExit("Python's licence file (LICENSE.txt) was not found in this Python's library or install folder.")
+    wanted = sorted(n for n in os.listdir(texts) if n.endswith(".txt")) if os.path.isdir(texts) else []
+    if not wanted:
+        raise SystemExit(f"The licence texts for the libraries inside Panda3D are missing from {texts}.")
+    os.makedirs(os.path.join(into, "Python"), exist_ok=True)
+    shutil.copyfile(source, os.path.join(into, "Python", "LICENSE.txt"))
+    os.makedirs(os.path.join(into, THIRD_PARTY_FOLDER), exist_ok=True)
+    for name in wanted:
+        shutil.copyfile(os.path.join(texts, name), os.path.join(into, THIRD_PARTY_FOLDER, name))
+    return {"Python": 1, THIRD_PARTY_FOLDER: len(wanted)}
+
+
 def main() -> int:
-    for name, count in collect().items():
+    counts = collect()
+    counts.update(collect_extras())
+    for name, count in counts.items():
         print(f"{name}: {count} licence files")
     return 0
 
