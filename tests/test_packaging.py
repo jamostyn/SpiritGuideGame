@@ -2,7 +2,9 @@
 does differently, the licence collector, and the facts the build scripts, workflows and README must agree on."""
 
 import importlib.util
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -275,8 +277,37 @@ def test_a_test_push_only_tests_and_a_release_skips_tests_dev_tests_already_pass
     files dev-tests already passed (or skipping them on files it did not)."""
     tests_yml, release = read(".github/workflows/tests.yml"), read(".github/workflows/release.yml")
     assert "run_tests: true" in tests_yml and "build: false" in tests_yml and "dev-tests" in tests_yml
-    assert "HEAD^{tree}" in release and "status=success" in release and "needs: [draft, tested]" in release
+    assert "norm HEAD" in release and "fetch-depth: 0" in release and "status=success" in release and "needs: [draft, tested]" in release
     assert "run_tests: ${{ needs.tested.outputs.skip != 'true' }}" in release
+
+
+@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("git")), reason="needs bash and git")
+def test_a_release_skips_testing_only_for_files_dev_tests_passed_apart_from_the_version_line(tmp_path):
+    """Catches: the skip never matching (the release writes its own version into spirit_guide/__init__.py, so a plain
+    tree hash always differed), or matching when any other file differs. Runs the workflow's own comparison on made-up
+    commits."""
+    function = re.search(r"^ +(norm\(\) \{.*?^ +\})$", read(".github/workflows/release.yml"), re.M | re.S).group(1)
+    folder = str(tmp_path)
+
+    def git(*args, **options):
+        return subprocess.run(["git", "--git-dir", folder, "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              check=True, capture_output=True, text=True, **options).stdout.strip()
+
+    def commit(version, other):   # a bare repository: the commit is built from blobs and trees
+        def blob(text):
+            return git("hash-object", "-w", "--stdin", input=text)
+        package = git("mktree", input=f"100644 blob {blob(chr(95) * 2 + 'version' + chr(95) * 2 + ' = ' + chr(34) + version + chr(34) + chr(10))}\t__init__.py\n")
+        top = git("mktree", input=f"100644 blob {blob(other)}\tother.py\n040000 tree {package}\tspirit_guide\n")
+        return git("commit-tree", top, "-m", "c")
+
+    git("init", "-q", "--bare", "--template=")
+    tested, released, changed = commit("0.1.1", "a"), commit("0.1.2", "a"), commit("0.1.2", "b")
+
+    def norm(commit_id):
+        return subprocess.run(["bash", "-c", function + f"\nnorm {commit_id}"], env={**os.environ, "GIT_DIR": folder},
+                              check=True, capture_output=True, text=True).stdout
+    assert norm(tested) == norm(released)
+    assert norm(released) != norm(changed)
 
 
 def test_the_version_line_is_the_one_the_release_script_and_build_read():

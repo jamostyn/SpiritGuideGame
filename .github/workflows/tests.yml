@@ -1,11 +1,14 @@
 name: Tests
 
-# Runs for every push to the test branch dev-tests: the whole test suite (the tests that draw the game
-# offscreen included) on Windows and an Apple-chip Mac. The app is not built here: a release builds it.
-# Made-up data only.
+# Runs for every push to the test branch dev-tests or dev-probe: the whole test suite (the tests that draw the game
+# offscreen included) on Windows and an Apple-chip Mac, one job each, on Python 3.12 (the Python the release build
+# uses; package.yml). Not on main pushes and not on release tags: a release does not test again what dev-tests
+# already passed (release.yml compares the files). The app is not built here: a release builds it.
+# dev-probe is a window probe (tools/push_tests.py --probe): when the file .probe-tests exists, only the tests
+# listed in it (dotted names, one per line). Made-up data only.
 on:
   push:
-    branches: [dev-tests]
+    branches: [dev-tests, dev-probe]
   workflow_dispatch:
 
 permissions:

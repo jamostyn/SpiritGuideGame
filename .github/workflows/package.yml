@@ -61,7 +61,14 @@ jobs:
         if: inputs.run_tests
         timeout-minutes: 16
         shell: bash
-        run: python -u -X faulthandler -m pytest -v --durations=10 2>&1 | tee tests.log
+        run: |
+          if [ -f .probe-tests ]; then
+            # dotted ids (tests.test_x.Class.test_y) become pytest's (tests/test_x.py::Class::test_y)
+            ids="$(python -c "import sys; print(' '.join('/'.join(p[:2]) + '.py' + ''.join('::' + n for n in p[2:]) for p in (l.split('.') for l in open('.probe-tests').read().split())))")"
+            python -u -X faulthandler -m pytest -v --durations=10 $ids 2>&1 | tee tests.log
+          else
+            python -u -X faulthandler -m pytest -v --durations=10 2>&1 | tee tests.log
+          fi
       # Read back later without signing in (tools/ci_status.py): what stopped the run, then one annotation per failing test.
       - name: Name the failing tests
         if: failure() && steps.tests.conclusion == 'failure'
