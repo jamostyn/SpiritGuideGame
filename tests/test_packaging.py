@@ -281,7 +281,8 @@ def test_a_test_push_only_tests_and_a_release_skips_tests_dev_tests_already_pass
     assert "run_tests: ${{ needs.tested.outputs.skip != 'true' }}" in release
 
 
-@pytest.mark.skipif(not (shutil.which("bash") and shutil.which("git")), reason="needs bash and git")
+@pytest.mark.skipif(sys.platform == "win32" or not (shutil.which("bash") and shutil.which("git")),
+                    reason="the release workflow runs this script on Linux; needs bash and git (Windows has no usable bash)")
 def test_a_release_skips_testing_only_for_files_dev_tests_passed_apart_from_the_version_line(tmp_path):
     """Catches: the skip never matching (the release writes its own version into spirit_guide/__init__.py, so a plain
     tree hash always differed), or matching when any other file differs. Runs the workflow's own comparison on made-up
